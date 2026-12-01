@@ -15,9 +15,11 @@ const SAFE_ERRORS = new Set(['invalid_date', 'invalid_draft', 'invalid_brief_sta
 const QUALITY_REASONS = new Set(['question_roles', 'repeated_language', 'generic_moral', 'expressions_clustered']);
 export function safeFailure(error) {
   const result = { ok: false, code: SAFE_ERRORS.has(error?.message) ? error.message : ['AbortError', 'TimeoutError'].includes(error?.name) ? 'deadline_exceeded' : 'unexpected_failure' };
-  for (const key of ['httpStatus', 'words', 'paragraphs', 'questions']) if (Number.isSafeInteger(error?.[key]) && error[key] >= 0 && error[key] <= 1_000_000) result[key] = error[key];
+  for (const key of ['httpStatus', 'words', 'paragraphs', 'questions', 'completionCharacters']) if (Number.isSafeInteger(error?.[key]) && error[key] >= 0 && error[key] <= 1_000_000) result[key] = error[key];
   if (['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT'].includes(error?.cause?.code)) result.networkCode = error.cause.code;
   if (QUALITY_REASONS.has(error?.qualityReason)) result.qualityReason = error.qualityReason;
+  if (['length', 'stop', 'content_filter', 'other'].includes(error?.finishReason)) result.finishReason = error.finishReason;
+  if (['missing_done', 'missing_stop', 'empty_content', 'invalid_choices', 'transport_error'].includes(error?.streamEnd)) result.streamEnd = error.streamEnd;
   return result;
 }
 export function validateDate(value) {
@@ -141,7 +143,8 @@ export function normalizeLocalDraft(value) {
 export async function readLocalCompletion(response) {
   if (!response.body) throw new Error('empty_response');
   const decoder = new TextDecoder(); let pending = '', content = '', size = 0, finished = false, done = false;
-  for await (const chunk of response.body) {
+  const incomplete = details => Object.assign(new Error('incomplete_inference'), { completionCharacters: content.length, ...details });
+  try { for await (const chunk of response.body) {
     // SSE repeats metadata for every token; keep a separate bound on the actual text below.
     size += chunk.length; if (size > 1024 * 1024) throw new Error('response_too_large');
     pending += decoder.decode(chunk, { stream: true });
@@ -151,15 +154,18 @@ export async function readLocalCompletion(response) {
       if (!line.startsWith('data:')) continue;
       const data = line.slice(5).trim(); if (data === '[DONE]') { done = true; break; }
       let item; try { item = JSON.parse(data); } catch { throw new Error('invalid_response_json'); }
-      if (!Array.isArray(item.choices) || item.choices.length !== 1) throw new Error('incomplete_inference');
+      if (!Array.isArray(item.choices) || item.choices.length !== 1) throw incomplete({ streamEnd: 'invalid_choices' });
       const choice = item.choices[0];
       if (typeof choice.delta?.content === 'string') content += choice.delta.content;
       if (content.length > 12000) throw new Error('response_too_large');
-      if (choice.finish_reason) { if (choice.finish_reason !== 'stop') throw new Error('incomplete_inference'); finished = true; }
+      if (choice.finish_reason) { if (choice.finish_reason !== 'stop') throw incomplete({ finishReason: ['length', 'content_filter'].includes(choice.finish_reason) ? choice.finish_reason : 'other' }); finished = true; }
     }
     if (done) break;
+  } } catch (error) {
+    if (['incomplete_inference', 'response_too_large', 'invalid_response_json'].includes(error.message)) throw error;
+    throw Object.assign(incomplete({ streamEnd: 'transport_error', ...(finished ? { finishReason: 'stop' } : {}) }), { cause: error.cause });
   }
-  if (!done || !finished || !content) throw new Error('incomplete_inference');
+  if (!done || !finished || !content) throw incomplete({ streamEnd: !done ? 'missing_done' : !finished ? 'missing_stop' : 'empty_content', ...(finished ? { finishReason: 'stop' } : {}) });
   try { return JSON.parse(content); } catch { throw new Error('invalid_model_json'); }
 }
 export async function generateValidatedDraft(messages, infer, progress = () => {}) {
@@ -167,10 +173,17 @@ export async function generateValidatedDraft(messages, infer, progress = () => {
   // At most two local CPU completions; no paid API, unbounded repair loop, or discarded drafts on disk.
   for (let attempt = 0; attempt < 2; attempt++) {
     progress(attempt === 0 ? 'inference' : 'inference_revision');
-    const candidate = await infer(current);
-    try { const normalized = normalizeLocalDraft(candidate); qualitySummary(normalized, qualityOptions(messages)); return normalized; }
+    let candidate;
+    try { candidate = await infer(current); const normalized = normalizeLocalDraft(candidate); qualitySummary(normalized, qualityOptions(messages)); return normalized; }
     catch (error) {
-      if (attempt !== 0 || !['invalid_draft', 'invalid_model_json'].includes(error.message)) throw error;
+      if (attempt !== 0 || !['invalid_draft', 'invalid_model_json', 'incomplete_inference', 'invalid_response_json', 'response_too_large'].includes(error.message)) throw error;
+      progress('revision_requested', safeFailure(error));
+      if (candidate === undefined) {
+        // A truncated stream has no trustworthy draft to repair. Restart once from the
+        // same public brief, without feeding partial JSON or hidden reasoning back in.
+        current = [...messages, { role: 'user', content: `The previous local output did not finish as valid JSON. Start fresh once. Return only the requested five JSON fields, with no reasoning or commentary. Complete four concise paragraphs, target ${target.total} words total (${target.paragraphRange} per paragraph), and the three distinct question roles. End the JSON cleanly; do not continue generating after the questions.` }];
+        continue;
+      }
       const measured = Array.isArray(candidate?.paragraphs) ? wordCount(candidate.paragraphs.filter(value => typeof value === 'string').join(' ')) : 0;
       current = [...messages, { role: 'assistant', content: JSON.stringify(candidate) }, { role: 'user', content: `Rewrite this draft once to fix quality, rather than padding it with repeated thoughts. Prioritize the three question roles: factual comprehension, the reader's own past experience, and an opinion with reasons. Its article actually contains ${measured} English words; it needs 270–350, target ${target.total}. Validation issue: ${QUALITY_REASONS.has(error.qualityReason) ? error.qualityReason : 'length_or_format'}. Write four complete paragraphs of roughly ${target.paragraphRange} words each with concrete actions or relevant everyday examples. Avoid repeated language and generic moral conclusions. Use the supplied expressions across the passage. The second question must ask about the reader's own past experience; the third must ask for an opinion and reasons. Return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion.` }];
     }
@@ -246,7 +259,7 @@ async function main() {
   if (dryRun && !['push', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)) throw new Error('untrusted_workflow_context');
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'fly-reading-'));
   try {
-    const options = { date, directory, progress: stage => console.log(JSON.stringify({ stage })) };
+    const options = { date, directory, progress: (stage, diagnostics) => console.log(JSON.stringify({ stage, ...diagnostics })) };
     console.log(JSON.stringify(await (dryRun ? runDryPreparation(options) : runPreparation(options))));
   }
   finally {
