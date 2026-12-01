@@ -6,6 +6,8 @@ encrypted, generic arrival notification containing only `materialId` and
 push payload. Opening a notification visits the same-origin `push.html` handoff,
 which offers `flyview://material?id=…` without requiring browser pairing.
 
+The dedicated worker at `/push-worker.js` uses the scope `/push.html`. A new subscription can be registered before any textbook or offline reader assets have downloaded. An active existing subscription is reused.
+
 ## Enrollment
 
 - `POST /api/push {action:"ticket",source:"android"|"browser"}` requires the
@@ -50,9 +52,13 @@ result. Server-side scheduled delivery is needed to wake up for prepublished
 content; a service worker alone does not schedule server work.
 
 Private Blob records use `(materialId,revision,subscriptionId)` delivery keys and
-conditional leases. Repeated successful deliveries are skipped; transient errors
+conditional leases. Daily reports retain one key per `(materialId,subscriptionId)`
+using the original revision-1 marker, so late statistics updates do not alert
+again. Repeated successful deliveries are skipped; transient errors
 have backoff and at most three attempts when the delivery function is called
-again. The sender itself does not create a retry timer. Provider `404`/`410`
+again. Calls during an active lease or backoff count as `failed` (pending), so a
+queue consumer does not acknowledge them prematurely. The sender itself does not
+create a retry timer. Provider `404`/`410`
 removes expired registrations. An uncertain network acknowledgement may require
 retry; a stable provider Topic and notification tag collapse duplicates.
 

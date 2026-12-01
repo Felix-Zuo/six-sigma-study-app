@@ -4,6 +4,7 @@ import { createLearningActivityStore, createLearningActivityRepository } from '.
 import { activityDay, shanghaiDay, SHANGHAI_OFFSET } from './learning-activity-schema.mjs';
 import { ApiError, materialDigest, validatePersonalMaterial } from './personal-material.mjs';
 import { authenticate, responseHeaders, readJsonRequest, jsonResponse, errorResponse } from './personal-http.mjs';
+import { createHash } from 'node:crypto';
 
 const beijingTime = value => new Date(Date.parse(value) + SHANGHAI_OFFSET).toISOString().slice(0, 19).replace('T', ' ');
 const sumRatings = ratings => ratings.again + ratings.fuzzy + ratings.remembered;
@@ -23,7 +24,7 @@ export function buildDailyReportMaterial({ date, summary, now }) {
     '',
     `生成时间：${beijingTime(generatedAt)}（北京时间）。`,
     `本次查询截止：${beijingTime(summary.cutoffAt)}（北京时间）；各设备实际采集起点与最后观测时间见下。`,
-    '计划发布时间为 16:30；本次使用云端当时已经保存的学习统计自动生成。',
+    '计划发布时间为 16:30；这是按云端已收到记录生成的阶段日报。本日迟到的记录会自动补齐，并标明新的生成与观测时间。',
     laterSnapshots
       ? '含 16:30 之后的设备累计快照，无法拆出精确的 16:30 状态；以下按实际较晚观测时间报告，不冒充截至 16:30 的统计。'
       : '不将最后观测后的未知活动补算为零，也不将早于 16:30 的快照当成已完整覆盖到 16:30。',
@@ -32,7 +33,7 @@ export function buildDailyReportMaterial({ date, summary, now }) {
   ];
 
   if (!summary.devices.length) {
-    lines.push('云端尚无当天可用的设备统计。单词复习、短语复习、阅读接触和到期数量均为未知；不能据此判断你没有学习。');
+    lines.push('还没有收到今天的设备学习记录。单词复习、短语复习、阅读接触和到期数量均为未知；不能据此判断你没有学习。');
   } else {
     const totals = summary.totals;
     lines.push(
@@ -66,7 +67,7 @@ export function buildDailyReportMaterial({ date, summary, now }) {
     '接下来的建议',
   );
   if (!summary.devices.length) {
-    lines.push('打开「我的 → 学习记录同步」同步这台手机。今天还想练五分钟的话，读晨读的第一段，关掉原文，用自己的话讲一遍。');
+    lines.push('先读晨读的第一段，再用自己的话说一句。已配对的手机联网后会自动同步，届时这份阶段日报会补齐；没有收到记录不等于你没有学习。');
   } else {
     const reviews = summary.totals.reviews;
     const uncertainWords = reviews.word.again + reviews.word.fuzzy;
@@ -74,16 +75,17 @@ export function buildDailyReportMaterial({ date, summary, now }) {
     if (uncertainWords || uncertainPhrases) {
       lines.push(`已同步自评中，单词有 ${uncertainWords} 次、短语有 ${uncertainPhrases} 次选择模糊或忘记。下次可优先回看相应原句，再按实际感受复习；这些次数不代表互不重复的词条数。`);
     } else if (!sumRatings(reviews.word) && !sumRatings(reviews.phrase) && !summary.totals.readingContactSeconds && !summary.totals.visibleEnglishWordPositions
-      && !summary.missingDevices.length && !summary.coverage.staleDeviceCount) {
+      && !summary.missingDevices.length && !summary.coverage.staleDeviceCount
+      && summary.devices.every(device => Date.parse(device.observedThroughAt) <= now.getTime())) {
       lines.push('这次同步覆盖的记录里，阅读和复习都是零。现在就给英语五分钟：打开晨读，读第一段，从词本挑一个表达，用它讲讲你今天做过的事。读完马上开口。');
     } else lines.push('留五分钟给下一轮：从当前到期列表挑一个词和一个短语，先遮住释义回想，再选一个放进自己的口语回答。');
-    lines.push('本报告保留生成时的可核实快照。后续同步的数据不会被悄悄补进这份已有日报。');
   }
+  lines.push('本日新记录到达后，系统只更新仍保持自动生成内容的日报；你手动修改或删除后，系统会保留你的选择。每次补齐都会更新上方时间，不回写为 16:30 的状态。');
 
   return validatePersonalMaterial({
     id: `daily-report-${date}`, title: `英语学习日报 · ${date}`, category: 'general', kind: 'memo',
     textEn: '', textZh: lines.join('\n'), terms: [],
-    summary: `自动统计日报 · ${date} · 生成于北京时间 ${beijingTime(generatedAt)} · 仅包含已同步的部分记录`,
+    summary: `自动阶段日报 · ${date} · 生成于北京时间 ${beijingTime(generatedAt)} · ${summary.devices.length ? '仅包含已同步的部分记录' : '尚未收到设备记录，联网后自动补齐'}`,
     createdAt: generatedAt, updatedAt: generatedAt, revision: 1, source: 'desktop',
   });
 }
@@ -116,6 +118,67 @@ export function hasReportEvidence(summary) {
     .some(value => Number.isFinite(value) && value > 0);
 }
 
+const generatedProofPath = material => `daily-report-generated/${material.id}/r${material.revision}-${materialDigest(material)}.json`;
+
+// Count changes, a newly covered device and a change in coverage quality matter.
+// A heartbeat/revision/clock tick alone must not publish another material version.
+function evidenceDigest(summary, now) {
+  const devices = summary.devices.map(device => ({
+    deviceId: device.deviceId, collectionStartedAt: device.collectionStartedAt, coverageStartAt: device.coverageStartAt,
+    reading: device.reading, reviews: device.reviews,
+    vocabulary: device.vocabulary ? Object.fromEntries(Object.entries(device.vocabulary).filter(([key]) => key !== 'observedAt')) : null,
+    staleAtCutoff: device.staleAtCutoff, vocabularyStaleAtCutoff: device.vocabularyStaleAtCutoff,
+    futureClock: Date.parse(device.observedThroughAt) > now.getTime(),
+  })).sort((a, b) => a.deviceId.localeCompare(b.deviceId));
+  return createHash('sha256').update(JSON.stringify({ devices, totals: summary.totals,
+    missingDevices: summary.missingDevices.map(device => device.deviceId).sort() })).digest('hex');
+}
+
+/** Private provenance is committed BEFORE the material CAS, so a lost response
+ * cannot orphan an automatic report. A proof for a losing candidate is harmless:
+ * only the exact current revision and full material digest authorize refresh. */
+export async function ensureDailyReport({ date, now = new Date(), env = process.env, signal,
+  storeFactory = createBlobObjectStore, activityStoreFactory = createLearningActivityStore } = {}) {
+  checkedDate({ date }, now);
+  const store = storeFactory({ env, signal });
+  const repository = createPersonalRepository(store);
+  const activity = createLearningActivityRepository(activityStoreFactory({ env, signal }), () => now);
+  const id = `daily-report-${date}`;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const existing = await repository.get(id);
+    if (existing?.deletedAt) return { material: existing, created: false, updated: false };
+    const proof = existing ? await store.readJson(generatedProofPath(existing)) : null;
+    if (existing && (proof?.value?.schemaVersion !== 1 || proof.value.digest !== materialDigest(existing))) {
+      return { material: existing, created: false, updated: false };
+    }
+    const summary = await activity.get(date);
+    const evidence = evidenceDigest(summary, now);
+    if (existing && proof.value.evidence === evidence) return { material: existing, created: false, updated: false };
+    const material = buildDailyReportMaterial({ date, summary, now });
+    if (existing) { material.createdAt = existing.createdAt; material.revision = existing.revision + 1; }
+    const digest = materialDigest(material);
+    const savedProof = await store.createJson(generatedProofPath(material), { schemaVersion: 1, digest, evidence });
+    if (savedProof.value.digest !== digest || savedProof.value.evidence !== evidence) {
+      throw new ApiError(503, 'report_provenance_invalid', '日报更新凭据暂不可用，请稍后重试。');
+    }
+    let result;
+    try { result = await repository.put({ material, baseRevision: existing?.revision ?? 0 }); }
+    catch (error) {
+      const winner = await repository.get(id);
+      if (!winner) throw error;
+      if (materialDigest(winner) === digest) return { material: winner, created: false, updated: false };
+      // A newer automatic winner may still lack this concurrent device's data.
+      // Re-read the aggregate; a manual winner or tombstone exits above.
+      continue;
+    }
+    const committed = await repository.get(id);
+    if (!committed) throw new ApiError(503, 'report_unconfirmed', '日报尚未确认保存，请稍后重新查收。');
+    if (materialDigest(committed) !== digest) continue;
+    return { material: committed, created: !existing && !result.idempotent, updated: Boolean(existing) && !result.idempotent };
+  }
+  throw new ApiError(503, 'report_busy', '日报正在合并新记录，请稍后重试。');
+}
+
 /** Authenticated automatic POST; list/GET never creates a report. */
 export function createDailyReportHandler({
   env = process.env, storeFactory = createBlobObjectStore,
@@ -131,32 +194,8 @@ export function createDailyReportHandler({
       const now = clock();
       const date = checkedDate(await readJsonRequest(request), now);
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(25000)]);
-      const repository = createPersonalRepository(storeFactory({ env, signal }));
-      const id = `daily-report-${date}`;
-      const existing = await repository.get(id);
-      if (existing) return existingResponse(existing, headers);
-      const activity = createLearningActivityRepository(activityStoreFactory({ env, signal }), () => now);
-      const summary = await activity.get(date);
-      if (!hasReportEvidence(summary)) {
-        // Do not permanently occupy the daily ID with an empty heartbeat report.
-        const winner = await repository.get(id);
-        if (winner) return existingResponse(winner, headers);
-        return jsonResponse({ materialId: id, created: false, pending: true }, 202, headers);
-      }
-      const material = buildDailyReportMaterial({ date, summary, now });
-      let result;
-      try {
-        // Immutable b0 claim is the commit point. Never overwrite an existing desktop/mobile report.
-        result = await repository.put({ material, baseRevision: 0 });
-      } catch (error) {
-        // Concurrent writer or a lost acknowledgement: prefer the committed winner, including deletion.
-        const winner = await repository.get(id);
-        if (winner) return existingResponse(winner, headers);
-        throw error;
-      }
-      const committed = await repository.get(id);
-      if (!committed) throw new ApiError(503, 'report_unconfirmed', '日报尚未确认保存，请稍后重新查收。');
-      return existingResponse(committed, headers, !result.idempotent && materialDigest(committed) === materialDigest(material));
+      const result = await ensureDailyReport({ date, now, env, signal, storeFactory, activityStoreFactory });
+      return existingResponse(result.material, headers, result.created);
     } catch (error) { return errorResponse(error, headers); }
   };
 }

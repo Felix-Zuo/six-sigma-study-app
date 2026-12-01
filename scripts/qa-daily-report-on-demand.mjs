@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { createDailyReportHandler } from '../server/daily-report-on-demand.mjs';
 import { createPersonalRepository } from '../server/personal-repository.mjs';
 import { createLearningActivityRepository } from '../server/learning-activity-store.mjs';
+import { createLearningActivityHandler } from '../server/learning-activity-handler.mjs';
+import { refreshDailyReport } from './daily-learning.mjs';
+import { deliverQueued } from '../server/cloud-daily-jobs.mjs';
 
 const token = 'qa-only-daily-report-token-0000';
 const env = { FLY_VIEW_SYNC_TOKEN: token };
@@ -99,7 +102,8 @@ await test('Shanghai calendar and 16:30 gate reject early, other days and malfor
   assert.equal((await app.handler(request({ body: '{' }))).status, 400);
   assert.equal(app.factories(), 0);
   const boundary = setup({ now: () => new Date('2026-12-02T08:30:00.000Z') });
-  assert.equal((await boundary.handler(request())).status, 202);
+  assert.equal((await boundary.handler(request())).status, 200);
+  assert.match((await boundary.materials.get(id)).textZh, /还没有收到今天的设备学习记录/);
   const nextDay = setup({ now: () => new Date('2026-12-02T16:00:00.000Z') });
   response = await nextDay.handler(request());
   assert.equal(response.status, 409); assert.equal((await response.json()).error.code, 'not_today');
@@ -157,19 +161,30 @@ await test('late-only evidence reports its actual later interval and never backd
   assert.match(report.textZh, /没有词本快照，到期数量未知/);
 });
 
-await test('no data stays unknown; stale and missing devices remain visible', async () => {
+await test('16:30 stage report distinguishes no data, fresh zero, actual learning and incomplete coverage', async () => {
   const empty = setup();
   const pending = await empty.handler(request());
-  assert.equal(pending.status, 202);
-  assert.deepEqual(await pending.json(), { materialId: id, created: false, pending: true });
-  assert.equal(await empty.materials.get(id), null);
-  assert.equal(empty.materialStore.counters.creates, 0);
+  assert.equal(pending.status, 200);
+  assert.deepEqual(await pending.json(), { materialId: id, created: true });
+  const unknown = await empty.materials.get(id);
+  assert.match(unknown.textZh, /还没有收到今天的设备学习记录/);
+  assert.match(unknown.textZh, /联网后会自动同步/);
+  assert.match(unknown.textZh, /没有设备快照可用于确定今日采集区间/);
+  assert.match(unknown.textZh, /未启用、未同步、最后观测之后及其他设备的活动均未知/);
+  assert.doesNotMatch(unknown.textZh, /阅读和复习都是零/);
   const heartbeat = snapshot({ reading: {contactSeconds:0,visibleEnglishWordPositions:0,englishArticleCount:0,englishChapterCount:0,method:'foreground-visible-4s-v1'}, reviews:{word:{again:0,fuzzy:0,remembered:0},phrase:{again:0,fuzzy:0,remembered:0},method:'persisted-fsrs-self-rating-v1'} });
   await empty.activity.put(heartbeat);
-  assert.equal((await empty.handler(request())).status, 202);
-  assert.equal(await empty.materials.get(id), null);
+  assert.equal((await empty.handler(request())).status, 200);
+  const zero = await empty.materials.get(id);
+  assert.equal(zero.revision, 2);
+  assert.match(zero.textZh, /这次同步覆盖的记录里，阅读和复习都是零/);
+  assert.match(zero.textZh, /零计数不等于当天没有学习/);
   await empty.activity.put(snapshot({revision:2}));
   assert.equal((await empty.handler(request())).status, 200);
+  const populated = await empty.materials.get(id);
+  assert.equal(populated.revision, 3);
+  assert.equal(populated.createdAt, unknown.createdAt);
+  assert.match(populated.textZh, /阅读接触：720 秒/);
   const partial = setup();
   await partial.activity.put(snapshot({ observedThroughAt: '2026-12-02T07:00:00.000Z', vocabulary: null }));
   await partial.activityStore.createJson('learning-activity/devices/qa-device-0000000002.json', {
@@ -179,6 +194,10 @@ await test('no data stays unknown; stale and missing devices remain visible', as
   const text = (await partial.materials.get(id)).textZh;
   assert.match(text, /当天没有快照的有 1 台/);
   assert.match(text, /早于查询截止 15 分钟的设备有 1 台，其后活动未知/);
+  const uncertainZero = setup();
+  await uncertainZero.activity.put({...heartbeat, observedThroughAt:'2026-12-02T07:00:00.000Z',vocabulary:null});
+  assert.equal((await uncertainZero.handler(request())).status,200);
+  assert.doesNotMatch((await uncertainZero.materials.get(id)).textZh,/阅读和复习都是零/);
 });
 
 await test('activity read failure cannot create a false zero-data report or leak errors', async () => {
@@ -250,6 +269,139 @@ await test('an interrupted write is recovered by readback instead of regeneratin
   assert.equal((await response.json()).created, false);
   assert.equal((await app.materials.get(id)).revision, 1);
   assert.equal([...app.materialStore.records.keys()].filter(path => path.includes('/claims/')).length, 1);
+});
+
+const activityRequest = body => new Request('https://fly-view-personal.vercel.app/api/learning-activity', {
+  method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body),
+});
+function activityHandler(app, options = {}) {
+  return createLearningActivityHandler({env,clock,storeFactory:()=>app.activityStore,
+    materialStoreFactory:()=>app.materialStore,notify:async()=>({sent:0,failed:0}),...options});
+}
+
+await test('authenticated late activity automatically fills the existing stage report without a manual receive action', async () => {
+  const app=setup();
+  await app.handler(request());
+  const before=await app.materials.get(id);
+  const post=activityHandler(app);
+  const late=snapshot({observedThroughAt:'2026-12-02T08:39:00.000Z'});
+  const accepted=await post(activityRequest(late));
+  assert.equal(accepted.status,200);
+  assert.equal((await accepted.json()).acceptedRevision,1);
+  const after=await app.materials.get(id);
+  assert.equal(after.revision,2);assert.equal(after.createdAt,before.createdAt);
+  assert.match(after.textZh,/阅读接触：720 秒/);
+  assert.match(after.textZh,/最后观测 2026-12-02 16:39:00/);
+  assert.match(after.textZh,/不冒充截至 16:30/);
+  assert.equal((await post(activityRequest(late))).status,200);
+  assert.equal((await app.materials.get(id)).revision,2);
+  // A fresh heartbeat with no new counters or coverage quality is not new learning.
+  assert.equal((await post(activityRequest({...late,revision:2,observedThroughAt:'2026-12-02T08:40:00.000Z'}))).status,200);
+  assert.equal((await app.materials.get(id)).revision,2);
+});
+
+await test('manual edits and tombstones permanently leave automatic report ownership, including copied summary labels', async () => {
+  for(const deleted of [false,true]){
+    const app=setup();await app.handler(request());
+    const automatic=await app.materials.get(id);
+    const manual={...automatic,revision:2,textZh:deleted?automatic.textZh:'我的补充：今天已经练过口语。',
+      ...(deleted?{deletedAt:clock().toISOString()}:{})};
+    await app.materials.put({material:manual,baseRevision:1});
+    assert.equal((await activityHandler(app)(activityRequest(snapshot()))).status,200);
+    assert.deepEqual(await app.materials.get(id),manual);
+    assert.equal((await app.handler(request())).status,deleted?409:200);
+    assert.deepEqual(await app.materials.get(id),manual);
+  }
+});
+
+await test('a user edit racing a late automatic refresh wins without a further overwrite', async () => {
+  const app=setup();await app.handler(request());
+  const initial=await app.materials.get(id),manual={...initial,revision:2,textZh:'手动保留的日报说明。'};
+  const create=app.materialStore.createJson.bind(app.materialStore);let raced=false;
+  app.materialStore.createJson=async(path,value)=>{
+    if(!raced&&path.endsWith('/claims/b1.json')){raced=true;await app.materials.put({material:manual,baseRevision:1});}
+    return create(path,value);
+  };
+  await app.activity.put(snapshot());
+  assert.equal((await app.handler(request())).status,200);
+  assert.deepEqual(await app.materials.get(id),manual);
+});
+
+await test('concurrent devices are eventually represented by one CAS chain, with no counter rollback', async () => {
+  const app=setup();await app.handler(request());
+  const first=snapshot(),second=snapshot({deviceId:'qa-device-0000000002'});
+  const post=activityHandler(app);
+  const responses=await Promise.all([post(activityRequest(first)),post(activityRequest(second))]);
+  assert.ok(responses.every(response=>response.status===200));
+  const report=await app.materials.get(id);
+  assert.match(report.textZh,/阅读接触：1440 秒/);
+  assert.match(report.textZh,/已同步设备 2 台/);
+  const revision=report.revision;
+  await post(activityRequest(first));
+  assert.equal((await app.materials.get(id)).revision,revision);
+});
+
+await test('lost initial acknowledgement preserves private provenance so later data can still fill the report', async () => {
+  const app=setup();const create=app.materialStore.createJson.bind(app.materialStore);let failed=false;
+  app.materialStore.createJson=async(path,value)=>{
+    if(!failed&&path.endsWith('/r1.json')){failed=true;throw Error('response lost');}
+    return create(path,value);
+  };
+  assert.equal((await app.handler(request())).status,200);
+  await activityHandler(app)(activityRequest(snapshot()));
+  assert.equal((await app.materials.get(id)).revision,2);
+  assert.match((await app.materials.get(id)).textZh,/阅读接触：720 秒/);
+});
+
+await test('a report refresh failure never rejects already saved statistics, and an idempotent retry repairs it', async () => {
+  const app=setup();await app.handler(request());
+  const failing=activityHandler(app,{refreshReport:async()=>{throw Error('unavailable');}});
+  assert.equal((await failing(activityRequest(snapshot()))).status,200);
+  assert.equal((await app.activity.get(day)).totals.readingContactSeconds,720);
+  assert.equal((await app.materials.get(id)).revision,1);
+  assert.equal((await activityHandler(app)(activityRequest(snapshot()))).status,200);
+  assert.equal((await app.materials.get(id)).revision,2);
+});
+
+await test('activity GET, pre-slot uploads and historical uploads never create or rewrite a report', async () => {
+  const app=setup();let refreshes=0;
+  const refreshReport=async()=>{refreshes++;throw Error('must not refresh');};
+  const early=activityHandler(app,{clock:()=>new Date('2026-12-02T08:29:00.000Z'),refreshReport});
+  assert.equal((await early(activityRequest(snapshot()))).status,200);
+  const later=activityHandler(app,{clock:()=>new Date('2026-12-03T09:00:00.000Z'),refreshReport});
+  assert.equal((await later(activityRequest(snapshot()))).status,200);
+  assert.equal((await later(new Request(`https://fly-view-personal.vercel.app/api/learning-activity?date=${day}`,{headers:{Authorization:`Bearer ${token}`}}))).status,200);
+  assert.equal(refreshes,0);assert.equal(await app.materials.get(id),null);
+});
+
+await test('desktop backup refresh shares the cloud report and cannot replace a manual draft or deleted report', async () => {
+  const app=setup(),config={endpoint:'https://fly-view-personal.vercel.app',token};
+  const bridge=async(url,init)=>{
+    assert.equal(url,'https://fly-view-personal.vercel.app/api/daily-report');
+    assert.equal(init.redirect,'error');assert.equal(init.cache,'no-store');
+    assert.deepEqual(JSON.parse(init.body),{date:day});
+    return app.handler(new Request(url,init));
+  };
+  assert.equal((await refreshDailyReport(config,day,bridge)).created,true);
+  assert.equal((await refreshDailyReport(config,day,bridge)).created,false);
+  assert.equal((await app.materials.get(id)).revision,1);
+  const original=await app.materials.get(id),manual={...original,revision:2,textZh:'经过本人确认的说明。'};
+  await app.materials.put({material:manual,baseRevision:1});
+  await refreshDailyReport(config,day,bridge);
+  assert.deepEqual(await app.materials.get(id),manual);
+  await app.materials.put({material:{...manual,revision:3,deletedAt:clock().toISOString()},baseRevision:2});
+  await assert.rejects(()=>refreshDailyReport(config,day,bridge),/HTTP 409/);
+});
+
+await test('the real queued 16:30 delivery can send a stage report before any device heartbeat arrives', async () => {
+  const app=setup({now:()=>new Date('2026-12-02T08:30:00.000Z')});
+  const notified=[];
+  await deliverQueued({kind:'report',date:day},{env,clock:()=>new Date('2026-12-02T08:30:00.000Z'),
+    storeFactory:()=>app.materialStore,report:app.handler,notify:async material=>{notified.push(material);return {sent:1,failed:0};}});
+  assert.equal(notified.length,1);
+  assert.equal(notified[0].id,id);assert.equal(notified[0].revision,1);
+  assert.match(notified[0].textZh,/还没有收到今天的设备学习记录/);
+  assert.doesNotMatch(notified[0].textZh,/阅读和复习都是零/);
 });
 
 console.log(JSON.stringify({ ok: true, checks }, null, 2));

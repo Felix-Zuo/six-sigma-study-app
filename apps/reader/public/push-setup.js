@@ -29,8 +29,29 @@
   async function initialize() {
     if (!isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) throw new Error('这个浏览器暂不支持云端通知。Android 请使用最新版 Chrome；iPhone/iPad 需先添加到主屏幕后打开。');
     try { receipt = JSON.parse(localStorage.getItem(receiptKey) || 'null'); } catch { receipt = null; }
-    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    registration = await Promise.race([navigator.serviceWorker.ready, new Promise((_, reject) => setTimeout(() => reject(new Error('通知组件仍在准备，请稍后重新打开设置页。')), 30000))]);
+    const workers = navigator.serviceWorker;
+    const previous = receipt ? await workers.getRegistration('/push.html') : null;
+    if (previous?.active && await previous.pushManager.getSubscription()) {
+      registration = previous;
+    } else {
+      registration = await workers.register('/push-worker.js', {scope: '/push.html', updateViaCache: 'none'});
+      const worker = registration.installing || registration.waiting || registration.active;
+      if (!worker) throw new Error('通知组件尚未启动，请重新打开设置页。');
+      if (worker.state !== 'activated') await new Promise((resolve, reject) => {
+        const finish = error => {
+          clearTimeout(timer);
+          worker.removeEventListener('statechange', changed);
+          if (error) reject(error); else resolve();
+        };
+        const changed = () => {
+          if (worker.state === 'activated') finish();
+          if (worker.state === 'redundant') finish(new Error('通知组件加载失败，请重新打开设置页。'));
+        };
+        const timer = setTimeout(() => finish(new Error('通知组件仍在准备，请稍后重新打开设置页。')), 30000);
+        worker.addEventListener('statechange', changed);
+        changed();
+      });
+    }
     const current = await registration.pushManager.getSubscription();
     unsubscribe.hidden = !receipt;
     test.hidden = !(receipt && current);

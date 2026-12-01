@@ -9,7 +9,7 @@ This is periodic native synchronization, not vendor remote push. Android can del
 1. After IndexedDB commits, the frontend stages the complete pending material/statistics queues through `stageNativeBackgroundSync`. Initial known material IDs suppress announcements for the old library.
 2. Queues, inbox, receipts, pagination progress, and notification deduplication are committed with Android `AtomicFile` under the app's backup-excluded private directory. The bound is 20 MiB. Failure does not remove the IndexedDB source.
 3. The worker uploads statistics before requesting the day's report. Material writes retain `baseRevision` CAS semantics; conflicting entries pause. Receipts clear only the matching queued revision. Confirmed older uploads advance the base for newer offline edits without discarding those edits.
-4. Due daily IDs are fetched directly. A missing report can be requested after Shanghai 16:30, only after the native statistics outbox is empty. The authenticated server rejects other dates and respects tombstones. No snapshots, zero-only heartbeats, or vocabulary inventory alone return HTTP 202 without creating a report.
+4. Due daily IDs are fetched directly. A missing report can be requested after Shanghai 16:30, only after the native statistics outbox is empty. The authenticated server rejects other dates and respects tombstones. A due report records missing device evidence explicitly, distinguishes a confirmed zero for the observed interval, and refreshes service-authored reports when later activity arrives.
 5. All other private materials are pulled using ordinary released-content pagination. A matching `/api/materials?changeToken=1` marker skips a previously completed scan for at most 24 hours. Incomplete scans keep a cursor; a changed marker restarts scanning. Older services fall back to full pagination.
 6. Content notifications are posted only after the material is received from the authenticated service and the native inbox is durably saved. Permission denial does not stop synchronization. The UI imports inbox data into IndexedDB before following notification links, so already delivered content can open offline.
 7. `readNativeBackgroundInbox` yields a batch UUID and arrays of materials/material receipts/activity receipts. Validate and persist the whole batch before `ackNativeBackgroundInbox`. Acknowledgement removes only entries with the same snapshot hash; concurrent newer arrivals survive.
@@ -32,7 +32,7 @@ Notification permission is requested only through an explicit settings action. N
 
 - `node scripts/qa-native-background-sync.mjs`: route validation, old-shell/browser fallback, receipt-only inbox and invalid batch handling, trusted one-time setup URLs; no network.
 - `node scripts/qa-daily-reminders.mjs`: calendar links and permission gating.
-- `node scripts/qa-daily-report-on-demand.mjs`: authenticated automatic report, pending empty evidence, tombstones, real evidence, late snapshots, CAS races, and write/read failures using isolated memory stores.
+- `node scripts/qa-daily-report-on-demand.mjs`: authenticated automatic report, missing and zero activity evidence, tombstones, real evidence, late snapshots, CAS races, and write/read failures using isolated memory stores.
 - `:app:compileDebugUnitTestJavaWithJavac`: main native code and tests compile.
 - JUnit `BackgroundSyncStateTest` and `DailyReminderTimeTest`: revision/receipt races, conflict preservation, acknowledgement races, same-revision card enrichment, history deduplication, tombstones, trusted origin and Shanghai due times.
 

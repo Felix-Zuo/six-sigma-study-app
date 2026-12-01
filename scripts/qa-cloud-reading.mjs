@@ -1,3 +1,4 @@
+import { readingPhraseCards } from '../server/reading-phrase-cards.mjs';
 import assert from 'node:assert/strict';
 import { ensureCloudReading, verifyFreeReadingModel, cloudReadingBrief, CLOUD_READING_MODEL } from '../server/cloud-reading.mjs';
 import { createPersonalRepository } from '../server/personal-repository.mjs';
@@ -47,7 +48,7 @@ await test('existing manual draft and tombstone return immediately without infer
 await test('one verified free request saves 270-350 English words and three questions with no glosses',async()=>{
  const s=setup();const out=await s.run();assert.equal(out.status,'ready');assert.equal(out.created,true);
  const post=s.calls.find(c=>c.options.method==='POST');const body=JSON.parse(post.options.body);assert.equal(body.model,CLOUD_READING_MODEL);assert.deepEqual(body.providerOptions.gateway.only,['nvidia']);assert.deepEqual(body.providerOptions.gateway.models,[]);assert.ok(!post.options.body.includes(token));assert.ok(!JSON.stringify(s.calls).includes('forbidden-personal-key'));
- const material=await s.repository.get(id);assert.equal(material.textZh,'');assert.deepEqual(material.terms,[]);assert.ok(material.textEn.endsWith(draft.questions[2]));assert.ok(material.summary.includes('非真题'));assert.equal(material.revision,1);
+ const material=await s.repository.get(id);assert.equal(material.textZh,'');assert.ok(material.terms.length >= 3 && material.terms.every(card => material.textEn.includes(card.sourceSentence) && card.contextMeaning && card.usageTip));assert.ok(material.textEn.endsWith(draft.questions[2]));assert.ok(material.summary.includes('非真题'));assert.equal(material.revision,1);
  const count=s.calls.length;assert.equal((await s.run()).created,false);assert.equal(s.calls.length,count);
 });
 await test('price change prevents inference and creates no article',async()=>{
@@ -77,3 +78,15 @@ await test('activity read failure and invalid target date cannot trigger model r
  await assert.rejects(()=>s.run({date:'2027-01-01'}),e=>e.code==='invalid_reading_date');assert.equal(s.calls.length,0);
 });
 console.log(JSON.stringify({ok:true,mocked:'Blob and model HTTP; no live inference, credentials or private learning content',checks},null,2));
+
+{
+  const passage = 'Looking back, the best part was the walk.\n\nThat said, I missed my bus. My outlook back then was different.';
+  const cards = readingPhraseCards(passage);
+  assert.deepEqual(cards.map(card => card.term), ['Looking back', 'That said']);
+  for (const card of cards) {
+    assert.ok(passage.includes(card.sourceSentence));
+    assert.ok(card.sourceSentence.includes(card.term));
+    assert.ok(card.contextMeaning && card.usageTip && card.exampleEn);
+  }
+  assert.deepEqual(readingPhraseCards('The book at the timer was mine.'), []);
+}

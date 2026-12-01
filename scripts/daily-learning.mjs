@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { publishMaterial, readPrivateConfig } from "./publish-personal-material.mjs";
+import { readingPhraseCards } from "../server/reading-phrase-cards.mjs";
 import { deliveryTime } from "../server/daily-delivery.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -29,7 +30,7 @@ export function draftMaterial(kind, date, draft, timestamp) {
     if (!english(title) || title.length > 160 || !english(article) || words(article).length < 220 || words(article).length > 400 ||
         !Array.isArray(questions) || questions.length !== 3 || !questions.every(q => english(q) && q.trim().endsWith("?")))
       throw Error("晨读需要英文标题、220–400词英文正文及三道英文口语题。");
-    return {...base, title: title.trim(), kind: "article", category: "ielts", summary: `Daily reading · ${date} · ${words(article).length} words`,
+    return {...base, terms: readingPhraseCards(article), title: title.trim(), kind: "article", category: "ielts", summary: `Daily reading · ${date} · ${words(article).length} words`,
       textZh: "", textEn: article.trim() + "\n\nIELTS Speaking Practice\n\n" + questions.map((q, i) => `${i+1}. ${q.trim()}`).join("\n\n")};
   }
   if (typeof draft.body !== "string" || !draft.body.trim()) throw Error("计划或日报正文为空。");
@@ -41,6 +42,20 @@ async function getMaterial(config, id, includeScheduled = true) {
   const {materials} = await res.json();
   if (!Array.isArray(materials) || materials.length > 1 || materials.some(m=>m.id!==id)) throw Error("个人空间返回了意外的记录。");
   return materials[0];
+}
+// Existing desktop schedules still call `publish report ... file`. Delegate
+// that automatic report to the same provenance-aware server used by the cloud
+// schedule; an AI-written placeholder must not win the ID and block late data.
+export async function refreshDailyReport(config, date, fetchImpl = fetch) {
+  const id = deliveryId('report', date);
+  if (config.endpoint !== official) throw Error('个人空间地址与正式服务不一致。');
+  const res = await fetchImpl(official + '/api/daily-report', {method:'POST',
+    headers:{Authorization:'Bearer '+config.token,'Content-Type':'application/json'},
+    body:JSON.stringify({date}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});
+  if (!res.ok) throw Error(`阶段日报暂未确认保存（HTTP ${res.status}）；请重试，不要另写覆盖。`);
+  const result = await res.json();
+  if (result.materialId !== id || typeof result.created !== 'boolean' || result.pending) throw Error('阶段日报尚未确认保存。');
+  return result;
 }
 export async function main(argv) {
   const [command, kind, date, file] = argv;
@@ -67,6 +82,14 @@ export async function main(argv) {
     return;
   }
   if(command !== "publish" || !file) throw Error("用法：context 类型 日期，或 publish 类型 日期 仓库外的私有稿件文件。");
+  if(kind === 'report') {
+    if(existing?.deletedAt){console.log(JSON.stringify({id,status:'previously-deleted',revision:existing.revision}));return;}
+    await refreshDailyReport(config,date);
+    const checked=await getMaterial(config,id,false);
+    if(!checked || checked.deletedAt)throw Error('阶段日报保存后暂未读到，未确认送达。');
+    console.log(JSON.stringify({id,status:'verified',revision:checked.revision,report:'server-stage-snapshot'}));
+    return;
+  }
   if(existing){console.log(JSON.stringify({id,status:existing.deletedAt?"previously-deleted":"already-published",revision:existing.revision}));return;}
   const source=await fs.realpath(path.resolve(file));
   const relative=path.relative(root,source);

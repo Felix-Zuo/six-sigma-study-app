@@ -157,12 +157,15 @@ export async function revokePush(store, input) {
 async function claimDelivery(store, path, now) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const record = await store.readJson(path);
-    if (record && (record.value.state === 'sent' || record.value.state === 'expired' || record.value.attempts >= 3 || record.value.nextAttemptAt > now)) return null;
+    if (record && (record.value.state === 'sent' || record.value.state === 'expired' || record.value.attempts >= 3)) return null;
+    // A queue retry can arrive before the provider backoff or another sender's
+    // lease ends. It must remain pending rather than acknowledge the queue job.
+    if (record?.value.nextAttemptAt > now) return { pending: true };
     const value = { state: 'sending', attempts: (record?.value.attempts ?? 0) + 1, nextAttemptAt: now + 60_000 };
     const write = record ? await store.replaceJson(path, value, record.etag) : await store.createJson(path, value);
     if (write.replaced || write.created) return { value, etag: write.etag };
   }
-  return null;
+  return { pending: true };
 }
 
 /** Private storage + authenticated caller only. Payload never contains article text or titles. */
@@ -187,10 +190,14 @@ export async function notifyMaterialCommitted(material, { env = process.env, sto
         await updateRegistry(store, subscriptions => { if (subscriptions[id]?.updatedAt === record.updatedAt) delete subscriptions[id]; }); result.expired++; return;
       }
       const subscription = validatePushSubscription(record.subscription, now);
-      const deliveryId = hash(`${material.id}:${material.revision}:${id}`);
+      // A daily report is one arrival per day; late statistics can update its
+      // contents without issuing another alert. Keep the original revision-1
+      // key so reports already delivered by the previous release stay deduped.
+      const deliveryId = hash(`${material.id}:${dailyKind === 'report' ? 1 : material.revision}:${id}`);
       deliveryPath = ROOT + `deliveries/${deliveryId}.json`;
       claim = await claimDelivery(store, deliveryPath, now);
       if (!claim) { result.skipped++; return; }
+      if (claim.pending) { result.failed++; return; }
       const payload = JSON.stringify({ v: 1, materialId: material.id, revision: material.revision });
       const request = webpush.generateRequestDetails(subscription, payload, { TTL: 24 * 3600, urgency: 'normal', topic: deliveryId.slice(0, 32), contentEncoding: 'aes128gcm', vapidDetails: { subject: defaultOrigin, ...keys } });
       // Validate again at the outgoing boundary and never follow redirects.
