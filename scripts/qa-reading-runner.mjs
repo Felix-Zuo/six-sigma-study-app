@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { runPreparation, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
+import { downloadVerified, childEnvironment } from './fly-reading-runtime.mjs';
+
+const checks = [], test = async (name, run) => { await run(); checks.push(name); };
+const paragraph = Array(10).fill('A thoughtful reader considers clear examples before forming an opinion.').join(' ');
+const draft = { title: 'An Isolated Test', article: [paragraph, paragraph, paragraph].join('\n\n'), questions: [
+  'What does the reader consider before forming an opinion?', 'Can you describe a time when an example helped you understand?', 'Do you think careful reading changes opinions, and why?',
+] };
+const prepare = { status: 'prepare', messages: [{ role: 'system', content: 'Public English learning exercise only.' }, { role: 'user', content: 'A fictional everyday story.' }] };
+const date = '2026-12-03';
+
+await test('Shanghai calendar validation and midnight boundary', async () => {
+  assert.equal(shanghaiDate(new Date('2026-12-02T16:00:00Z')), date);
+  for (const value of ['2026-02-29', '2026-13-01', '2026-12-03;echo', '', undefined]) assert.throws(() => validateDate(value));
+});
+await test('ready and deleted skip generation and saving entirely', async () => {
+  for (const status of ['ready', 'deleted']) {
+    let calls = 0;
+    const result = await runPreparation({ date, request: async () => { calls++; return { status }; }, generate: () => { throw new Error('must not infer'); } });
+    assert.equal(calls, 1); assert.equal(result.inferred, false); assert.equal(result.status, status);
+  }
+});
+await test('one inference, strict validated draft and exact date are sent once', async () => {
+  let generated = 0; const writes = [];
+  const result = await runPreparation({ date, request: async (day, body) => { assert.equal(day, date); if (!body) return prepare; writes.push(body); return { status: 'ready', created: true }; },
+    generate: async messages => { generated++; assert.deepEqual(messages, prepare.messages); return draft; } });
+  assert.equal(generated, 1); assert.deepEqual(writes, [draft]); assert.equal(result.status, 'ready');
+  assert.equal(result.words, 300); assert.equal(result.questions, 3); assert.equal(result.paragraphs, 3);
+  assert.ok(!JSON.stringify(result).includes(paragraph)); assert.match(result.sha256, /^[a-f0-9]{64}$/);
+});
+await test('invalid public briefs and invalid drafts never reach saving', async () => {
+  await assert.rejects(runPreparation({ date, request: async () => ({ ...prepare, messages: [{ role: 'tool', content: 'untrusted' }] }), generate: () => { throw new Error('must not infer'); } }));
+  for (const value of [{ ...draft, article: 'Too short.' }, { ...draft, questions: draft.questions.slice(1) }, { ...draft, questions: [draft.questions[0], draft.questions[0], draft.questions[0]] }, { ...draft, extra: true }, { ...draft, article: paragraph.repeat(5) }]) {
+    assert.throws(() => validateDraft(value)); let writes = 0;
+    await assert.rejects(runPreparation({ date, request: async (_, body) => { if (body) writes++; return prepare; }, generate: async () => value })); assert.equal(writes, 0);
+  }
+});
+await test('a concurrent tombstone wins; an ambiguous save gets readback without another inference', async () => {
+  let generated = 0, reads = 0, writes = 0;
+  const result = await runPreparation({ date, generate: async () => { generated++; return draft; }, request: async (_, body) => {
+    if (body) { writes++; throw new Error('lost acknowledgement'); }
+    return ++reads === 1 ? prepare : { status: 'deleted' };
+  } });
+  assert.equal(generated, 1); assert.equal(writes, 1); assert.equal(reads, 2); assert.equal(result.status, 'deleted'); assert.equal(result.created, false);
+  await assert.rejects(runPreparation({ date, generate: async () => draft, request: async (_, body) => { if (body) throw new Error(); return prepare; } }), /draft_save_unconfirmed/);
+});
+await test('each API operation obtains fresh OIDC and never puts it in a URL', async () => {
+  let issued = 0; const tokens = [];
+  const deps = { oidc: async () => `qa-only-oidc-${++issued}`, fetchImpl: async (url, init) => {
+    assert.ok(!String(url).includes('qa-only')); assert.equal(init.redirect, 'error'); tokens.push(init.headers.Authorization);
+    return Response.json(init.method === 'GET' ? prepare : { status: 'ready', created: true });
+  } };
+  await requestWorkflowReading(date, undefined, deps); await requestWorkflowReading(date, draft, deps);
+  assert.deepEqual(tokens, ['Bearer qa-only-oidc-1', 'Bearer qa-only-oidc-2']);
+  const oidc = await getGithubOidc({ ACTIONS_ID_TOKEN_REQUEST_URL: 'https://run.actions.githubusercontent.com/oidc?foo=bar', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'qa-request-token' }, async (url, init) => {
+    assert.equal(url.searchParams.get('audience'), WORKFLOW_ENDPOINT); assert.equal(init.headers.Authorization, 'Bearer qa-request-token');
+    return Response.json({ value: 'qa-'.repeat(30) });
+  });
+  assert.equal(oidc.length, 90);
+  await assert.rejects(getGithubOidc({ ACTIONS_ID_TOKEN_REQUEST_URL: 'https://attacker.invalid', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'qa-only' }, () => { throw new Error('must not fetch'); }));
+});
+await test('public artifact verification fails closed and removes partial downloads', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'fly-reading-unit-'));
+  try {
+    const file = path.join(directory, 'public-fixture.bin'), data = Buffer.from('public unit fixture');
+    const expected = { size: data.length, sha256: createHash('sha256').update(data).digest('hex') };
+    await assert.rejects(downloadVerified('https://example.invalid/public', file, expected, { fetchImpl: async () => new Response(Buffer.alloc(data.length)) }), /checksum/);
+    await assert.rejects(fs.stat(file)); await assert.rejects(fs.stat(file + '.part'));
+    await downloadVerified('https://example.invalid/public', file, expected, { fetchImpl: async () => new Response(data) });
+    assert.deepEqual(await fs.readFile(file), data);
+  } finally { if (path.dirname(directory) === os.tmpdir() && path.basename(directory).startsWith('fly-reading-unit-')) await fs.rm(directory, { recursive: true, force: true }); }
+});
+await test('child process has no inherited credentials; workflow stays on a standard public runner', async () => {
+  assert.ok(Object.keys(childEnvironment('/tmp/qa')).every(key => !/TOKEN|SECRET|KEY|GITHUB/i.test(key)));
+  const workflow = await fs.readFile(new URL('../.github/workflows/fly-reading.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /runs-on: ubuntu-24\.04/); assert.match(workflow, /timeout-minutes: 25/);
+  assert.match(workflow, /github\.event\.repository\.private == false/); assert.match(workflow, /id-token: write/);
+  assert.ok(!/models:\s*read|secrets\.|upload-artifact|actions\/cache@|pull_request_target/.test(workflow));
+});
+await test('failure logs include only allowlisted categories and bounded numeric diagnostics', async () => {
+  assert.deepEqual(safeFailure(Object.assign(new Error('private article and token'), { body: 'never print', httpStatus: 403 })), { ok: false, code: 'unexpected_failure', httpStatus: 403 });
+  assert.deepEqual(safeFailure(Object.assign(new Error('workflow_api_unavailable'), { httpStatus: 401 })), { ok: false, code: 'workflow_api_unavailable', httpStatus: 401 });
+  try { validateDraft({ ...draft, article: 'Too short.' }); } catch (error) { assert.deepEqual(safeFailure(error), { ok: false, code: 'invalid_draft', words: 2, paragraphs: 1, questions: 3 }); }
+});
+console.log(JSON.stringify({ ok: true, checks, network: 'all mocked; no credentials or paid inference' }, null, 2));

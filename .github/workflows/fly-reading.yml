@@ -1,0 +1,52 @@
+name: Prepare daily English reading
+
+on:
+  schedule:
+    # 04:17 Asia/Shanghai. GitHub schedules are best effort and may be delayed.
+    - cron: '17 20 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Shanghai date YYYY-MM-DD; blank uses today (server also checks the date)'
+        required: false
+        type: string
+  push:
+    # Release-branch validation prepares tomorrow; scheduled runs use the Shanghai current day.
+    branches: [feat/fly-view-personal-learning-090]
+    paths: [.github/workflows/fly-reading.yml]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: fly-view-reading-preparation
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: >-
+      github.repository == 'Felix-Zuo/six-sigma-study-app' &&
+      github.event.repository.private == false &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/fly-view-personal-learning-090')
+    # Standard public runner is free. Never replace this with a paid larger runner.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      FLY_READING_DATE: ${{ inputs.date || '' }}
+    steps:
+      - name: Check out only the runner source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/fly-reading-runtime.mjs
+            scripts/fly-reading-workflow.mjs
+          sparse-checkout-cone-mode: false
+      - name: Use Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Prepare only a missing reading with public open weights
+        run: node scripts/fly-reading-workflow.mjs
+      # No generated text, prompt, token, model, cache, or artifact upload step.
