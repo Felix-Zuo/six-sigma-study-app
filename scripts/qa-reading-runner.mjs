@@ -116,8 +116,8 @@ await test('streamed local completion stays in memory and requires a complete st
   const content = JSON.stringify({ title: 'Public test', paragraphs: [], questions: [] });
   const sse = `data: ${JSON.stringify({ choices: [{ delta: { content: content.slice(0, 12) }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: { content: content.slice(12) }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`;
   assert.deepEqual(await readLocalCompletion(new Response(sse)), JSON.parse(content));
-  await assert.rejects(readLocalCompletion(new Response(sse.replace('"stop"', '"length"'))), /incomplete_inference/);
-  await assert.rejects(readLocalCompletion(new Response(sse.replace('data: [DONE]', ': omitted'))), /incomplete_inference/);
+  await assert.rejects(readLocalCompletion(new Response(sse.replace('"stop"', '"length"'))), error => error.message === 'incomplete_inference' && error.finishReason === 'length' && error.completionCharacters === content.length);
+  await assert.rejects(readLocalCompletion(new Response(sse.replace('data: [DONE]', ': omitted'))), error => error.message === 'incomplete_inference' && error.streamEnd === 'missing_done' && error.finishReason === 'stop');
 });
 await test('quality checks reject three comprehension questions, padding, and generic morals', async () => {
   assert.throws(() => validateDraft({ ...draft, questions: [draft.questions[0], 'How did the neighbors solve the problem together?', 'What happened after the garden was rearranged?'] }), error => error.qualityReason === 'question_roles');
@@ -150,5 +150,13 @@ await test('only the explicit light brief uses 280 words in both initial and rev
   let calls = 0;
   await generateValidatedDraft(light, async messages => { if (++calls === 1) return { ...localCandidate, paragraphs: ['Too short.', 'Too short.', 'Too short.', 'Too short.'] }; assert.match(messages.at(-1).content, /target 280/); assert.match(messages.at(-1).content, /68–72/); return localCandidate; });
   assert.equal(calls, 2);
+});
+await test('an incomplete first stream gets one fresh attempt; a second incomplete stream fails closed', async () => {
+  const failure = Object.assign(new Error('incomplete_inference'), { finishReason: 'length', completionCharacters: 1234 });
+  let calls = 0; const diagnostics = [];
+  const result = await generateValidatedDraft(prepare.messages, async messages => { if (++calls === 1) throw failure; assert.match(messages.at(-1).content, /Start fresh once/); assert.equal(messages.some(message => message.role === 'assistant'), false); return localCandidate; }, (stage, details) => { if (details) diagnostics.push({ stage, ...details }); });
+  assert.equal(calls, 2); assert.equal(result.questions.length, 3); assert.equal(diagnostics[0].finishReason, 'length');
+  assert.equal(JSON.stringify(diagnostics).includes(paragraph), false);
+  calls = 0; await assert.rejects(generateValidatedDraft(prepare.messages, async () => { calls++; throw failure; }), /incomplete_inference/); assert.equal(calls, 2);
 });
 console.log(JSON.stringify({ ok: true, checks, network: 'all mocked; no credentials or paid inference' }, null, 2));
