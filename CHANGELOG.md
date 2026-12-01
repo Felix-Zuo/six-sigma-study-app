@@ -4,6 +4,7 @@
 
 - Reworked the launcher, reading home, material library, reader and settings under the FLY view identity.
 - Added automatic background delivery, queued uploads, offline opening and content-ready notifications on Android.
+- Added scheduled private delivery at 07:30 and 16:30 Shanghai time. Article phrases open contextual study cards. The afternoon report distinguishes missing data from observed activity and updates when records arrive.
 
 ## [0.9.2-beta.0] - 2026-12-02
 

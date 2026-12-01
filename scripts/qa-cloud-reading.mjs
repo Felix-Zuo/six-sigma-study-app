@@ -90,3 +90,12 @@ console.log(JSON.stringify({ok:true,mocked:'Blob and model HTTP; no live inferen
   }
   assert.deepEqual(readingPhraseCards('The book at the timer was mine.'), []);
 }
+
+{
+  const prior = {title:'private example', terms:[{term:'BY HEART',sourceSentence:'private sentence'},{term:'Private Example'}]};
+  const next = cloudReadingBrief(date, undefined, prior);
+  assert.ok(next.expressions.includes('by heart'));
+  assert.equal(next.expressions.length, 4);
+  assert.ok(!JSON.stringify(next).toLowerCase().includes('private'));
+  assert.ok(!cloudReadingBrief(date, undefined, {...prior, deletedAt:'2026-12-01'}).expressions.includes('by heart'));
+}

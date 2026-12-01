@@ -65,7 +65,9 @@ export function createWorkflowReadingHandler({env=process.env,clock=()=>new Date
       if(existing) return reply({status:existing.deletedAt?'deleted':'ready',created:false});
       if(request.method==='GET'){
         const activity=createLearningActivityRepository(activityStoreFactory(options),()=>now);
-        const brief=cloudReadingBrief(date,await activity.get(dayOffset(date,-1)));
+        const prior=dayOffset(date,-1);
+        const [summary,priorReading]=await Promise.all([activity.get(prior),library.get('daily-reading-'+prior)]);
+        const brief=cloudReadingBrief(date,summary,priorReading);
         return reply({status:'prepare',brief,messages:requestBody(brief).messages});
       }
       let material;

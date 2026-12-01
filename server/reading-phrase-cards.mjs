@@ -1,5 +1,8 @@
 // Each note is attached only to a matching passage sentence. Material cards remain private.
 const expressions = [
+  ['by heart', '熟记在心', '常和 know、learn 搭配，指熟悉到不用翻看原文。', 'After three weeks on the route, I knew it by heart.'],
+  ['by the time', '到……的时候', '引出一个时间点，再说另一件事到那时已经怎么样了。', 'By the time I got there, the doors had closed.'],
+  ['I figured', '我想，我原以为', '用来引出根据当时情况做出的推测。', 'I figured we had time for one more stop.'],
   ['at the time', '当时', '用来说过去某一刻你知道、相信或感受到什么。', 'At the time, I honestly thought we had another week.'],
   ['looking back', '现在回想起来', '放在句首，从今天的角度重新评价之前的事。', 'Looking back, I wish I’d asked one more question.'],
   ['before I knew it', '一转眼', '用来讲时间过得比预想快，或某个变化来得突然。', 'Before I knew it, we’d been talking for an hour.'],
@@ -43,6 +46,7 @@ const expressions = [
   ['at the end of the day', '说到底，归根结底', '在陈述几种考虑后，引出最重要的一点；也可以字面指一天结束时。', 'At the end of the day, I want a job that leaves me time to cook.'],
   ['the full picture', '事情的全貌', '想说现在看到的信息不完整时，可以用 get the full picture。', 'I called her because one text didn’t give me the full picture.'],
 ];
+export const publicReadingPhrases = expressions.map(([phrase]) => phrase);
 const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
 export function readingPhraseCards(article) {
   const sentences = article.split(/\n+/).flatMap(paragraph =>

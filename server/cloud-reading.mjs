@@ -4,6 +4,7 @@ import { createPersonalRepository } from './personal-repository.mjs';
 import { createLearningActivityStore, createLearningActivityRepository } from './learning-activity-store.mjs';
 import { activityDay, shanghaiDay } from './learning-activity-schema.mjs';
 import { ApiError, validatePersonalMaterial } from './personal-material.mjs';
+import { publicReadingPhrases } from './reading-phrase-cards.mjs';
 import { draftMaterial } from '../scripts/daily-learning.mjs';
 
 // Deliberately not configurable by a request, personal API key, or paid fallback.
@@ -27,7 +28,7 @@ const existing = material => ({ materialId: material.id, status: material.delete
   ...(material.deletedAt ? { code: 'material_deleted', message: '已保留删除选择，不会重新生成。' } : {}) });
 
 /** Derive a public lesson brief locally. No strings from activity or private content escape. */
-export function cloudReadingBrief(date, summary) {
+export function cloudReadingBrief(date, summary, previousReading) {
   activityDay(date);
   const offset = Math.max(0, Math.floor((Date.parse(date) - Date.parse(PLAN_START)) / 86_400_000));
   const week = WEEKS[Math.min(3, Math.floor(offset / 7))];
@@ -37,8 +38,16 @@ export function cloudReadingBrief(date, summary) {
   const difficult = valid ? outcomes[0] + outcomes[1] + outcomes[3] + outcomes[4] : 0;
   const lighter = reviews >= 4 && difficult / reviews >= .5;
   const start = offset % week.expressions.length;
+  const previous = new Set((previousReading?.deletedAt ? [] : previousReading?.terms ?? [])
+    .map(card => String(card.term).trim().toLowerCase()));
+  const familiar = publicReadingPhrases.filter(phrase => previous.has(phrase.toLowerCase()));
+  const reviewCount = lighter ? 2 : 1;
+  const review = familiar.length ? Array.from({length: Math.min(reviewCount, familiar.length)},
+    (_, index) => familiar[(start + index) % familiar.length]) : [];
+  const practice = [...new Set([...review, ...Array.from({ length: week.expressions.length },
+    (_, index) => week.expressions[(start + index) % week.expressions.length])])].slice(0, 4);
   return { level: 'B2–C1', style: 'natural American English', topic: PUBLIC_TOPICS[offset % PUBLIC_TOPICS.length], focus: week.focus,
-    targetWords: lighter ? '270–290' : '300–330', expressions: Array.from({ length: 4 }, (_, index) => week.expressions[(start + index) % week.expressions.length]) };
+    targetWords: lighter ? '270–290' : '300–330', expressions: practice };
 }
 
 function zero(value) { return (typeof value === 'number' || typeof value === 'string' && /^0(?:\.0+)?$/.test(value)) && Number(value) === 0; }
@@ -142,8 +151,9 @@ export async function ensureCloudReading({ date, env = process.env, request, clo
     if (typeof oidc !== 'string' || oidc.length < 32 || oidc.length > 16_384 || /\s/.test(oidc)) return pending(id, 'oidc_unavailable', '云端生成身份尚未可用，晨读待准备。');
     stage = 'activity';
     const activity = createLearningActivityRepository(activityStoreFactory({ env, signal }), () => now);
-    const summary = await activity.get(dayBefore(date));
-    const brief = cloudReadingBrief(date, summary);
+    const prior = dayBefore(date);
+    const [summary, priorReading] = await Promise.all([activity.get(prior), repository.get('daily-reading-'+prior)]);
+    const brief = cloudReadingBrief(date, summary, priorReading);
     stage = 'pricing';
     const publicGet = async pathname => {
       const response = await fetchImpl(`${GATEWAY}${pathname}`, { method: 'GET', redirect: 'error', cache: 'no-store', credentials: 'omit', signal, headers: { Accept: 'application/json' } });
