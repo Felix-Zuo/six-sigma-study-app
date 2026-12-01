@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { runPreparation, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
+import { runPreparation, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, localInferenceBody, normalizeLocalDraft, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
 import { downloadVerified, childEnvironment } from './fly-reading-runtime.mjs';
 
 const checks = [], test = async (name, run) => { await run(); checks.push(name); };
@@ -86,5 +86,16 @@ await test('failure logs include only allowlisted categories and bounded numeric
   assert.deepEqual(safeFailure(Object.assign(new Error('private article and token'), { body: 'never print', httpStatus: 403 })), { ok: false, code: 'unexpected_failure', httpStatus: 403 });
   assert.deepEqual(safeFailure(Object.assign(new Error('workflow_api_unavailable'), { httpStatus: 401 })), { ok: false, code: 'workflow_api_unavailable', httpStatus: 401 });
   try { validateDraft({ ...draft, article: 'Too short.' }); } catch (error) { assert.deepEqual(safeFailure(error), { ok: false, code: 'invalid_draft', words: 2, paragraphs: 1, questions: 3 }); }
+});
+await test('local generation constrains four developed paragraphs and converts only validated content', async () => {
+  const body = localInferenceBody(prepare.messages), schema = body.response_format.json_schema.schema;
+  const short = paragraph.split(' ').slice(0, 75).join(' ');
+  assert.equal(schema.properties.paragraphs.minItems, 4); assert.equal(schema.properties.paragraphs.maxItems, 4);
+  const pattern = new RegExp(schema.properties.paragraphs.items.pattern);
+  assert.ok(pattern.test(short)); assert.ok(!pattern.test('A very short paragraph.'));
+  const normalized = normalizeLocalDraft({ title: draft.title, paragraphs: [short, short, short, short], questions: draft.questions });
+  assert.equal(normalized.article.split('\n\n').length, 4); assert.equal(Object.keys(normalized).sort().join(','), 'article,questions,title');
+  assert.throws(() => normalizeLocalDraft({ ...draft }));
+  assert.throws(() => normalizeLocalDraft({ title: draft.title, paragraphs: ['Too short.', 'Too short.', 'Too short.', 'Too short.'], questions: draft.questions }), /invalid_draft/);
 });
 console.log(JSON.stringify({ ok: true, checks, network: 'all mocked; no credentials or paid inference' }, null, 2));

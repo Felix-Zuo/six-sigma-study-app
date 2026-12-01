@@ -79,6 +79,29 @@ async function freePort() {
   const server = net.createServer(); await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port;
 }
+export function localInferenceBody(messages) {
+  // Grammar counts space-separated tokens per paragraph; the independent English-word
+  // validator below remains authoritative. This avoids relying on a small model's counting.
+  const paragraphPattern = '^[^ \\n\\r]+( [^ \\n\\r]+){69,79}$';
+  const transport = '\nLocal output format: use title, paragraphs, questions. Replace the article string with an array of EXACTLY FOUR coherent paragraphs. Each paragraph must contain 70–80 words, target 75, and end as a complete sentence. Write a developed opening scene, unfolding incident, reflection, and resolution. Do not compress the story into a summary. The program joins paragraphs into the article afterwards. Keep every other content and question requirement above.';
+  return { messages: messages.map(message => message.role === 'system' ? { ...message, content: message.content + transport } : message),
+    stream: false, max_tokens: 1800, temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0,
+    presence_penalty: 1.5, reasoning_effort: 'none', chat_template_kwargs: { enable_thinking: false },
+    response_format: { type: 'json_schema', json_schema: { name: 'daily_reading', strict: true, schema: {
+      type: 'object', additionalProperties: false, required: ['title', 'paragraphs', 'questions'], properties: {
+        title: { type: 'string' },
+        paragraphs: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'string', pattern: paragraphPattern } },
+        questions: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'string' } },
+      },
+    } } },
+  };
+}
+export function normalizeLocalDraft(value) {
+  if (!value || Object.keys(value).sort().join(',') !== 'paragraphs,questions,title'
+    || !Array.isArray(value.paragraphs) || value.paragraphs.length !== 4
+    || value.paragraphs.some(paragraph => typeof paragraph !== 'string' || /[\r\n]/.test(paragraph))) throw new Error('invalid_model_json');
+  return validateDraft({ title: value.title, article: value.paragraphs.join('\n\n'), questions: value.questions });
+}
 export async function generateLocalDraft(messages, { directory, runtime, timeoutMs = 14 * 60_000, threads = 4, progress = () => {} } = {}) {
   const prepared = runtime ?? await prepareRuntime(directory, { progress });
   progress('model_loading');
@@ -101,21 +124,13 @@ export async function generateLocalDraft(messages, { directory, runtime, timeout
     progress('inference');
     // Exactly one completion. Disable thinking explicitly and constrain only the JSON structure.
     const response = await fetch(`${base}/v1/chat/completions`, { method: 'POST', redirect: 'error', signal: controller.signal,
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        messages, stream: false, max_tokens: 1800, temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0,
-        presence_penalty: 1.5, reasoning_effort: 'none', chat_template_kwargs: { enable_thinking: false },
-        response_format: { type: 'json_schema', json_schema: { name: 'daily_reading', strict: true, schema: {
-          type: 'object', additionalProperties: false, required: ['title', 'article', 'questions'], properties: {
-            title: { type: 'string' }, article: { type: 'string' }, questions: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'string' } },
-          },
-        } } },
-      }),
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(localInferenceBody(messages)),
     });
     if (!response.ok) throw Object.assign(new Error('local_inference_failed'), { httpStatus: response.status });
     const result = await boundedJson(response);
     if (result.choices?.length !== 1 || result.choices[0].finish_reason !== 'stop' || typeof result.choices[0].message?.content !== 'string') throw new Error('incomplete_inference');
     let draft; try { draft = JSON.parse(result.choices[0].message.content); } catch { throw new Error('invalid_model_json'); }
-    return validateDraft(draft);
+    return normalizeLocalDraft(draft);
   } finally { clearTimeout(deadline); controller.abort(); child.kill(); }
 }
 export async function runPreparation({ date = shanghaiDate(), request = requestWorkflowReading, generate = generateLocalDraft, directory, progress = () => {} } = {}) {
