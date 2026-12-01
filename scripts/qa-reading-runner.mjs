@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { runPreparation, runDryPreparation, qualitySummary, writingTarget, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, localInferenceBody, normalizeLocalDraft, generateValidatedDraft, readLocalCompletion, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
+import { runPreparation, runDryPreparation, qualitySummary, writingTarget, planLocalRepair, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, localInferenceBody, normalizeLocalDraft, generateValidatedDraft, readLocalCompletion, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
 import { downloadVerified, childEnvironment } from './fly-reading-runtime.mjs';
 
 const checks = [], test = async (name, run) => { await run(); checks.push(name); };
@@ -104,13 +104,13 @@ await test('local generation constrains four developed paragraphs and converts o
   assert.throws(() => normalizeLocalDraft({ ...draft }));
   assert.throws(() => normalizeLocalDraft({ ...localCandidate, paragraphs: ['Too short.', 'Too short.', 'Too short.', 'Too short.'] }), /invalid_draft/);
 });
-await test('one bounded local revision repairs a short draft; two failures are never published', async () => {
+await test('local repairs are bounded to three calls and invalid results are never published', async () => {
   const valid = localCandidate;
   const invalid = { ...valid, paragraphs: ['Too short.', 'Too short.', 'Too short.', 'Too short.'] };
   let calls = 0;
   const result = await generateValidatedDraft(prepare.messages, async messages => { calls++; if (calls === 2) assert.match(messages.at(-1).content, /8 English words/); return calls === 1 ? invalid : valid; });
   assert.equal(calls, 2); assert.equal(result.article.split('\n\n').length, 4);
-  calls = 0; await assert.rejects(generateValidatedDraft(prepare.messages, async () => { calls++; return invalid; }), /invalid_draft/); assert.equal(calls, 2);
+  calls = 0; await assert.rejects(generateValidatedDraft(prepare.messages, async () => { calls++; return invalid; }), /invalid_draft/); assert.equal(calls, 3);
 });
 await test('streamed local completion stays in memory and requires a complete stop', async () => {
   const content = JSON.stringify({ title: 'Public test', paragraphs: [], questions: [] });
@@ -151,12 +151,39 @@ await test('only the explicit light brief uses 280 words in both initial and rev
   await generateValidatedDraft(light, async messages => { if (++calls === 1) return { ...localCandidate, paragraphs: ['Too short.', 'Too short.', 'Too short.', 'Too short.'] }; assert.match(messages.at(-1).content, /target 280/); assert.match(messages.at(-1).content, /68–72/); return localCandidate; });
   assert.equal(calls, 2);
 });
-await test('an incomplete first stream gets one fresh attempt; a second incomplete stream fails closed', async () => {
+await test('an incomplete stream can retry within the same three-call ceiling', async () => {
   const failure = Object.assign(new Error('incomplete_inference'), { finishReason: 'length', completionCharacters: 1234 });
   let calls = 0; const diagnostics = [];
   const result = await generateValidatedDraft(prepare.messages, async messages => { if (++calls === 1) throw failure; assert.match(messages.at(-1).content, /Start fresh once/); assert.equal(messages.some(message => message.role === 'assistant'), false); return localCandidate; }, (stage, details) => { if (details) diagnostics.push({ stage, ...details }); });
-  assert.equal(calls, 2); assert.equal(result.questions.length, 3); assert.equal(diagnostics[0].finishReason, 'length');
+  assert.equal(calls, 2); assert.equal(result.questions.length, 3); assert.equal(diagnostics.find(item => item.stage === 'revision_requested').finishReason, 'length');
   assert.equal(JSON.stringify(diagnostics).includes(paragraph), false);
-  calls = 0; await assert.rejects(generateValidatedDraft(prepare.messages, async () => { calls++; throw failure; }), /incomplete_inference/); assert.equal(calls, 2);
+  calls = 0; await assert.rejects(generateValidatedDraft(prepare.messages, async () => { calls++; throw failure; }), /incomplete_inference/); assert.equal(calls, 3);
+});
+const shortCandidate = { ...localCandidate, paragraphs: fixtureParagraphs.map(value => value.split(' ').slice(0, 58).join(' ')) };
+const bridgeTokens = (count, prefix = 'bridge') => Array.from({ length: count }, (_, word) => prefix + String.fromCharCode(97 + Math.floor(word / 26), 97 + word % 26)).join(' ');
+await test('a sound short reading gets an original middle bridge without changing its ending or questions', async () => {
+  const plan = planLocalRepair(prepare.messages, shortCandidate, new Error('invalid_draft'));
+  assert.equal(plan.mode, 'bridge'); const brief = JSON.parse(plan.messages[1].content);
+  assert.equal(brief.currentWords, 232); assert.equal(brief.minimumAdditionalWords, 38); assert.equal(brief.followingParagraph, shortCandidate.paragraphs.at(-1));
+  assert.equal(localInferenceBody(plan.messages, plan).max_tokens, 500);
+  let calls = 0;
+  const result = await generateValidatedDraft(prepare.messages, async (_, options) => { calls++; if (calls === 1) return shortCandidate; assert.equal(options.mode, 'bridge'); return { bridgeParagraph: bridgeTokens(60) }; });
+  assert.equal(calls, 2); assert.equal(result.article.split('\n\n').length, 5); assert.ok(result.article.endsWith(shortCandidate.paragraphs.at(-1))); assert.deepEqual(result.questions, draft.questions);
+});
+await test('question-only repair can precede a bridge within three calls', async () => {
+  const modes = []; const wrong = { ...shortCandidate, experienceQuestion: 'What did the neighbors do after their discussion?', opinionQuestion: 'Where did the neighbors put the garden tools?' };
+  const result = await generateValidatedDraft(prepare.messages, async (_, options) => { modes.push(options.mode); if (options.mode === 'draft') return wrong;
+    if (options.mode === 'questions') return { comprehensionQuestion: draft.questions[0], experienceQuestion: draft.questions[1], opinionQuestion: draft.questions[2] };
+    return { bridgeParagraph: bridgeTokens(60) };
+  });
+  assert.deepEqual(modes, ['draft', 'questions', 'bridge']); assert.equal(result.article.split('\n\n').length, 5); assert.deepEqual(result.questions, draft.questions);
+});
+await test('an oversized bridge never replaces the sound draft, and overlong drafts request compression', async () => {
+  let calls = 0;
+  const result = await generateValidatedDraft(prepare.messages, async () => { calls++; return calls === 1 ? shortCandidate : { bridgeParagraph: bridgeTokens(calls === 2 ? 140 : 60) }; });
+  assert.equal(calls, 3); assert.equal(result.article.split('\n\n').length, 5);
+  const overlong = { ...localCandidate, paragraphs: [...fixtureParagraphs.slice(0, 3), fixtureParagraphs[3] + ' ' + bridgeTokens(80)] };
+  const plan = planLocalRepair(prepare.messages, overlong, new Error('invalid_draft'));
+  assert.equal(plan.mode, 'draft'); assert.match(plan.messages.at(-1).content, /Shorten the article/); assert.match(plan.messages.at(-1).content, /do not append/);
 });
 console.log(JSON.stringify({ ok: true, checks, network: 'all mocked; no credentials or paid inference' }, null, 2));
