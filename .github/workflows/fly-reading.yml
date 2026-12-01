@@ -2,16 +2,21 @@ name: Prepare daily English reading
 
 on:
   schedule:
-    # 04:17 Asia/Shanghai. GitHub schedules are best effort and may be delayed.
-    - cron: '17 20 * * *'
+    # 04:17 and 06:17 Asia/Shanghai. The second run checks for a saved draft before loading any model.
+    - cron: '17 20,22 * * *'
   workflow_dispatch:
     inputs:
       date:
         description: 'Shanghai date YYYY-MM-DD; blank uses today (server also checks the date)'
         required: false
         type: string
+      dry_run:
+        description: 'Validate public synthetic exercise locally; no personal API reads or writes'
+        required: false
+        default: false
+        type: boolean
   push:
-    # Release-branch validation prepares tomorrow; scheduled runs use the Shanghai current day.
+    # Release-branch pushes run isolated quality checks; only schedule/manual mode can publish.
     branches: [feat/fly-view-personal-learning-090]
     paths: [.github/workflows/fly-reading.yml]
 
@@ -34,6 +39,7 @@ jobs:
     timeout-minutes: 25
     env:
       FLY_READING_DATE: ${{ inputs.date || '' }}
+      FLY_READING_DRY_RUN: ${{ github.event_name == 'push' || inputs.dry_run == true }}
     steps:
       - name: Check out only the runner source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -47,6 +53,6 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Prepare and validate a missing reading with bounded local revision
+      - name: Check public writing on push or prepare a missing scheduled reading
         run: node scripts/fly-reading-workflow.mjs
       # No generated text, prompt, token, model, cache, or artifact upload step.
