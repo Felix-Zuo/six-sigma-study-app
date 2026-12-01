@@ -5,6 +5,7 @@ import { createBlobObjectStore } from './blob-material-store.mjs';
 import { createPersonalRepository } from './personal-repository.mjs';
 import { createDailyReportHandler } from './daily-report-on-demand.mjs';
 import { notifyMaterialCommitted } from './web-push.mjs';
+import { takeEditorialReading } from './editorial-reading.mjs';
 import { ensureCloudReading } from './cloud-reading.mjs';
 
 const topic = 'fly-learning-delivery';
@@ -66,11 +67,16 @@ export async function deliverQueued(item,{request,env=process.env,clock=()=>new 
   const date=activityDay(item.date);
   if(date<shanghaiDay(now)) return;
   if(now.getTime()<dueAt(date,item.kind)) throw Error('Not due');
-  const articles=createPersonalRepository(storeFactory({env}));
+  const store=storeFactory({env});
+  const articles=createPersonalRepository(store);
   const id=`daily-${item.kind==='article'?'reading':'report'}-${date}`;
   let material=await articles.get(id);
   if(!material){
-    if(item.kind==='article') await prepare({date,env,request});
+    if(item.kind==='article') {
+      // Both early generation windows have passed. A reviewed reserve can meet the due time if they failed.
+      const ready=await takeEditorialReading({date,now,store,articles});
+      if(!ready) await prepare({date,env,request});
+    }
     else {
       const generated=await report(new Request('https://fly-view-personal.vercel.app/api/daily-report',{
         method:'POST',headers:{authorization:'Bearer '+env.FLY_VIEW_SYNC_TOKEN,'content-type':'application/json'},body:JSON.stringify({date})

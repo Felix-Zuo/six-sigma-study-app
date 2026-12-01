@@ -59,6 +59,7 @@ jobs:
           node scripts/qa-cloud-reading.mjs
           node scripts/qa-workflow-reading.mjs
           node scripts/qa-cloud-delivery.mjs
+          node scripts/qa-editorial-reading.mjs
           node scripts/qa-web-push.mjs
           node scripts/qa-native-background-sync.mjs
           node scripts/qa-daily-report-on-demand.mjs
