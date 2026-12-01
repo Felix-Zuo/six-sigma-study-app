@@ -28,11 +28,11 @@ export function validateDate(value) {
   if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== value) throw new Error('invalid_date');
   return value;
 }
-export function validateDraft(value) {
+function normalizedDraftStructure(value) {
   const english = text => typeof text === 'string' && /[A-Za-z]/.test(text) && !/[\u3400-\u9fff]/.test(text);
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== 'article,questions,title'
     || !english(value.title) || value.title.length > 160 || !value.title.trim()
-    || !english(value.article) || value.article.length > 6000 || wordCount(value.article) < 270 || wordCount(value.article) > 350
+    || !english(value.article) || value.article.length > 6000
     || value.article.trim().split(/\n\s*\n/).length < 3 || value.article.trim().split(/\n\s*\n/).length > 6
     || /(?:^|\n)\s*(?:#{1,6}\s|IELTS Speaking Practice|Questions?:)/i.test(value.article)
     || !Array.isArray(value.questions) || value.questions.length !== 3
@@ -44,6 +44,14 @@ export function validateDraft(value) {
     });
   const result = { title: value.title.trim(), article: value.article.trim(), questions: value.questions.map(question => question.trim()) };
   qualitySummary(result); return result;
+}
+function invalidLength(draft) {
+  return Object.assign(new Error('invalid_draft'), { words: wordCount(draft.article), paragraphs: draft.article.split(/\n\s*\n/).length, questions: draft.questions.length });
+}
+export function validateDraft(value) {
+  const result = normalizedDraftStructure(value), words = wordCount(result.article);
+  if (words < 270 || words > 350) throw invalidLength(result);
+  return result;
 }
 export function qualitySummary(draft, { preferDialogue = false, expressions = [] } = {}) {
   const fail = qualityReason => { throw Object.assign(new Error('invalid_draft'), { qualityReason, words: wordCount(draft.article), paragraphs: draft.article.split(/\n\s*\n/).length, questions: draft.questions.length }); };
@@ -116,7 +124,18 @@ async function freePort() {
   const server = net.createServer(); await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port;
 }
-export function localInferenceBody(messages) {
+export function localInferenceBody(messages, { mode = 'draft' } = {}) {
+  if (mode !== 'draft') {
+    const properties = mode === 'bridge' ? { bridgeParagraph: { type: 'string' } } : {
+      comprehensionQuestion: { type: 'string' }, experienceQuestion: { type: 'string' }, opinionQuestion: { type: 'string' },
+    };
+    return { messages, stream: true, max_tokens: mode === 'bridge' ? 500 : 400, temperature: 0.6, top_p: 0.8, top_k: 20, min_p: 0,
+      presence_penalty: 0.5, reasoning_effort: 'none', chat_template_kwargs: { enable_thinking: false },
+      response_format: { type: 'json_schema', json_schema: { name: 'local_reading_patch', strict: true, schema: {
+        type: 'object', additionalProperties: false, required: Object.keys(properties), properties,
+      } } },
+    };
+  }
   const narrative = qualityOptions(messages).preferDialogue;
   const target = writingTarget(messages);
   const transport = `\nLocal output format overrides the transport fields above: return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion. Use EXACTLY FOUR paragraphs of roughly ${target.paragraphRange} words each, target ${target.total} words total. Write natural B2–C1 English with varied sentence structures, concrete details and clear cause and effect. Avoid repeating sentences or long phrases, padding, vague moral lessons, and phrases such as "learned a valuable lesson". Weave the supplied expressions across the passage; never crowd three or four into the opening. ` +
@@ -134,11 +153,15 @@ export function localInferenceBody(messages) {
     } } },
   };
 }
-export function normalizeLocalDraft(value) {
+function candidateDraft(value) {
   if (!value || Object.keys(value).sort().join(',') !== 'comprehensionQuestion,experienceQuestion,opinionQuestion,paragraphs,title'
-    || !Array.isArray(value.paragraphs) || value.paragraphs.length !== 4
+    || typeof value.title !== 'string' || ![value.comprehensionQuestion, value.experienceQuestion, value.opinionQuestion].every(question => typeof question === 'string')
+    || !Array.isArray(value.paragraphs) || value.paragraphs.length < 4 || value.paragraphs.length > 6
     || value.paragraphs.some(paragraph => typeof paragraph !== 'string' || /[\r\n]/.test(paragraph))) throw new Error('invalid_model_json');
-  return validateDraft({ title: value.title, article: value.paragraphs.join('\n\n'), questions: [value.comprehensionQuestion, value.experienceQuestion, value.opinionQuestion] });
+  return { title: value.title, article: value.paragraphs.join('\n\n'), questions: [value.comprehensionQuestion, value.experienceQuestion, value.opinionQuestion] };
+}
+export function normalizeLocalDraft(value) {
+  return validateDraft(candidateDraft(value));
 }
 export async function readLocalCompletion(response) {
   if (!response.body) throw new Error('empty_response');
@@ -168,24 +191,58 @@ export async function readLocalCompletion(response) {
   if (!done || !finished || !content) throw incomplete({ streamEnd: !done ? 'missing_done' : !finished ? 'missing_stop' : 'empty_content', ...(finished ? { finishReason: 'stop' } : {}) });
   try { return JSON.parse(content); } catch { throw new Error('invalid_model_json'); }
 }
+export function planLocalRepair(messages, candidate, error) {
+  const target = writingTarget(messages); let draft;
+  try { draft = candidateDraft(candidate); } catch { }
+  if (!draft) return { mode: 'draft', messages: [...messages, { role: 'user', content: `The previous local output did not finish as valid JSON. Start fresh once. Return only the requested five JSON fields, with no reasoning or commentary. Complete four concise paragraphs, target ${target.total} words total (${target.paragraphRange} per paragraph), and the three distinct question roles. End the JSON cleanly; do not continue after the questions.` }] };
+  let issue;
+  try { normalizedDraftStructure(draft); qualitySummary(draft, qualityOptions(messages)); } catch (failure) { issue = failure; }
+  if (issue?.qualityReason === 'question_roles') return { mode: 'questions', messages: [
+    { role: 'system', content: 'Edit only three English questions for the supplied public fictional reading. Return JSON with comprehensionQuestion, experienceQuestion, opinionQuestion. The first starts What, Why, How, Where, When, Who or Which and asks about a specific fact in the passage, without you or your. The second asks the reader to recall their own past experience using you and a time, ever, recall or remember. The third asks what the reader thinks and why, using you, think or opinion, and why or reasons. All end with a question mark and concern this particular situation. Do not rewrite the article or add answers.' },
+    { role: 'user', content: JSON.stringify({ title: draft.title, article: draft.article }) },
+  ] };
+  const measured = wordCount(draft.article);
+  if (!issue && measured >= 200 && measured < 270 && candidate.paragraphs.length < 6) {
+    const desired = Math.min(85, Math.max(45, target.total - measured));
+    return { mode: 'bridge', messages: [
+      { role: 'system', content: 'Write exactly one original middle paragraph to connect the supplied public reading to its existing ending. Return JSON with bridgeParagraph only. Add a concrete action, relevant observation, exchange or example that fits the situation and advances it. Preserve the people, timeline, genre and outcome. Do not repeat earlier events, paraphrase existing sentences, introduce a new ending, add generic moral lessons, or pad with filler. Use natural varied B2–C1 English and no headings.' },
+      { role: 'user', content: JSON.stringify({ title: draft.title, contextBefore: candidate.paragraphs.slice(0, -1), followingParagraph: candidate.paragraphs.at(-1),
+        currentWords: measured, minimumAdditionalWords: 270 - measured, maximumAdditionalWords: 350 - measured, targetAdditionalWords: desired,
+        instruction: `Write about ${desired} words, approximately 45–85. This paragraph will be inserted immediately before followingParagraph. Supply useful new detail, not a rewrite of the surrounding paragraphs.` }) },
+    ] };
+  }
+  const directive = measured > 350
+    ? `Shorten the article by about ${measured - target.total} words. Remove redundant details and keep the essential scene or reasoning; do not append anything.`
+    : `Repair the specific quality issue ${QUALITY_REASONS.has(issue?.qualityReason ?? error?.qualityReason) ? issue?.qualityReason ?? error.qualityReason : 'length_or_format'}. Replace defective passages, rather than repeating the same draft.`;
+  return { mode: 'draft', messages: [...messages, { role: 'assistant', content: JSON.stringify(candidate) }, { role: 'user', content: `${directive} The article actually contains ${measured} English words; it needs 270–350, target ${target.total}. Write four coherent paragraphs around ${target.paragraphRange} words each. Preserve factual comprehension, the reader's own past experience, and opinion with reasons as three different questions. Return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion.` }] };
+}
+function applyLocalPatch(candidate, patch, mode) {
+  if (mode === 'draft') return patch;
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('invalid_model_json');
+  if (mode === 'questions') {
+    if (Object.keys(patch).sort().join(',') !== 'comprehensionQuestion,experienceQuestion,opinionQuestion' || !Object.values(patch).every(value => typeof value === 'string')) throw new Error('invalid_model_json');
+    return { ...candidate, ...patch };
+  }
+  if (Object.keys(patch).join(',') !== 'bridgeParagraph' || typeof patch.bridgeParagraph !== 'string' || /[\r\n]/.test(patch.bridgeParagraph) || !patch.bridgeParagraph.trim() || patch.bridgeParagraph.length > 1500) throw new Error('invalid_model_json');
+  const combined = { ...candidate, paragraphs: [...candidate.paragraphs.slice(0, -1), patch.bridgeParagraph.trim(), candidate.paragraphs.at(-1)] };
+  const draft = candidateDraft(combined);
+  if (wordCount(draft.article) > 350) throw invalidLength(draft);
+  return combined;
+}
 export async function generateValidatedDraft(messages, infer, progress = () => {}) {
-  let current = messages; const target = writingTarget(messages);
-  // At most two local CPU completions; no paid API, unbounded repair loop, or discarded drafts on disk.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    progress(attempt === 0 ? 'inference' : 'inference_revision');
-    let candidate;
-    try { candidate = await infer(current); const normalized = normalizeLocalDraft(candidate); qualitySummary(normalized, qualityOptions(messages)); return normalized; }
-    catch (error) {
-      if (attempt !== 0 || !['invalid_draft', 'invalid_model_json', 'incomplete_inference', 'invalid_response_json', 'response_too_large'].includes(error.message)) throw error;
-      progress('revision_requested', safeFailure(error));
-      if (candidate === undefined) {
-        // A truncated stream has no trustworthy draft to repair. Restart once from the
-        // same public brief, without feeding partial JSON or hidden reasoning back in.
-        current = [...messages, { role: 'user', content: `The previous local output did not finish as valid JSON. Start fresh once. Return only the requested five JSON fields, with no reasoning or commentary. Complete four concise paragraphs, target ${target.total} words total (${target.paragraphRange} per paragraph), and the three distinct question roles. End the JSON cleanly; do not continue generating after the questions.` }];
-        continue;
-      }
-      const measured = Array.isArray(candidate?.paragraphs) ? wordCount(candidate.paragraphs.filter(value => typeof value === 'string').join(' ')) : 0;
-      current = [...messages, { role: 'assistant', content: JSON.stringify(candidate) }, { role: 'user', content: `Rewrite this draft once to fix quality, rather than padding it with repeated thoughts. Prioritize the three question roles: factual comprehension, the reader's own past experience, and an opinion with reasons. Its article actually contains ${measured} English words; it needs 270–350, target ${target.total}. Validation issue: ${QUALITY_REASONS.has(error.qualityReason) ? error.qualityReason : 'length_or_format'}. Write four complete paragraphs of roughly ${target.paragraphRange} words each with concrete actions or relevant everyday examples. Avoid repeated language and generic moral conclusions. Use the supplied expressions across the passage. The second question must ask about the reader's own past experience; the third must ask for an opinion and reasons. Return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion.` }];
+  let current = messages, mode = 'draft', candidate;
+  // One draft and at most two focused local repairs, sharing the same 14-minute CPU deadline.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    progress(attempt === 0 ? 'inference' : 'inference_revision', { localCall: attempt + 1, repairMode: mode });
+    try {
+      const output = await infer(current, { mode }); candidate = applyLocalPatch(candidate, output, mode);
+      const normalized = normalizeLocalDraft(candidate); qualitySummary(normalized, qualityOptions(messages));
+      progress('local_draft_validated', { localCalls: attempt + 1, words: wordCount(normalized.article), questions: normalized.questions.length });
+      return normalized;
+    } catch (error) {
+      if (attempt === 2 || !['invalid_draft', 'invalid_model_json', 'incomplete_inference', 'invalid_response_json', 'response_too_large'].includes(error.message)) throw error;
+      const repair = planLocalRepair(messages, candidate, error); mode = repair.mode; current = repair.messages;
+      progress('revision_requested', { ...safeFailure(error), repairMode: mode, nextLocalCall: attempt + 2 });
     }
   }
   throw new Error('invalid_draft');
@@ -209,9 +266,9 @@ export async function generateLocalDraft(messages, { directory, runtime, timeout
       if (healthy) break; await sleep(500);
     }
     if (!healthy) throw new Error('local_model_start_timeout');
-    return await generateValidatedDraft(messages, async inferenceMessages => {
+    return await generateValidatedDraft(messages, async (inferenceMessages, repairOptions) => {
       const response = await fetch(`${base}/v1/chat/completions`, { method: 'POST', redirect: 'error', signal: controller.signal,
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(localInferenceBody(inferenceMessages)),
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(localInferenceBody(inferenceMessages, repairOptions)),
       });
       if (!response.ok) throw Object.assign(new Error('local_inference_failed'), { httpStatus: response.status });
       return readLocalCompletion(response);
