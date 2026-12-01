@@ -138,7 +138,10 @@ await test('dry run uses only public synthetic input and never invokes a persona
     assert.ok(!JSON.stringify(result).includes(paragraph));
   } finally { globalThis.fetch = originalFetch; }
   const workflow = await fs.readFile(new URL('../.github/workflows/fly-reading.yml', import.meta.url), 'utf8');
-  assert.match(workflow, /FLY_READING_DRY_RUN:.*github\.event_name == 'push'.*inputs\.dry_run == true/);
+  assert.doesNotMatch(workflow, /^  (?:push|pull_request(?:_target)?):/m);
+  assert.match(workflow, /^  schedule:\s*\n/m);
+  assert.match(workflow, /^  workflow_dispatch:\s*\n/m);
+  assert.match(workflow, /FLY_READING_DRY_RUN:.*github\.event_name == 'workflow_dispatch' && inputs\.dry_run == true/);
 });
 await test('only the explicit light brief uses 280 words in both initial and revision prompts', async () => {
   const light = [{ role: 'system', content: 'Public reading.' }, { role: 'user', content: JSON.stringify({ focus: 'opinion and comparison', targetWords: '270–290' }) }];
