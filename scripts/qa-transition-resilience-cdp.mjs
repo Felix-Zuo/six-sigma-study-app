@@ -52,7 +52,7 @@ async function main() {
 
   await clickIn('nav[aria-label="主导航"]', "学习");
   await waitFor("home restored", () => evaluate(`document.querySelector('[data-app-view]')?.getAttribute('data-app-view') === 'home' && !document.documentElement.dataset.transitionKind`));
-  const openBook = await clickIn(".fv-continue", "从上次停下的位置继续");
+  const openBook = await clickIn(".fv-continue", "继续阅读");
   await waitFor("reader ready", () => evaluate(`document.querySelector('[data-app-view]')?.getAttribute('data-app-view') === 'reader' && !document.documentElement.dataset.transitionKind`));
   const languageBefore = await evaluate(`document.querySelector('[aria-label="切换阅读语言"]')?.textContent?.trim() ?? null`);
   await evaluate(`(() => {
@@ -88,8 +88,8 @@ async function main() {
   await cdp.send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }]
   });
-  await clickIn('[aria-label="返回书库"]', "返回书库");
-  await waitFor("reduced library", () => evaluate(`document.querySelector('[data-app-view]')?.getAttribute('data-app-view') === 'library'`));
+  await evaluate(`document.querySelector('[data-reader-back]')?.click()`);
+  await waitFor("reduced source home", () => evaluate(`document.querySelector('[data-app-view]')?.getAttribute('data-app-view') === 'home'`));
   const reducedStartedAt = Date.now();
   const reducedClick = await clickIn('nav[aria-label="主导航"]', "复习");
   await waitFor("reduced destination", () => evaluate(`document.querySelector('[data-app-view]')?.getAttribute('data-app-view') === 'vocab' && !document.documentElement.dataset.transitionKind`));

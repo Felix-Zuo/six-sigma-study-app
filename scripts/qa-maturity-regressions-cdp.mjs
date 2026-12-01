@@ -428,7 +428,7 @@ async function main() {
       if (label === "刷题") {
         await clickPrimaryNav("首页");
         await waitForHome();
-        const clicked = await evaluate(`(() => {const button=Array.from(document.querySelectorAll('.fv-quick-links button')).find(item=>item.textContent.includes('题库训练'));button?.click();return Boolean(button);})()`);
+        const clicked = await evaluate(`(() => {const button=Array.from(document.querySelectorAll('.desk-tools button')).find(item=>item.textContent.includes('题库训练'));button?.click();return Boolean(button);})()`);
         assert(clicked, "Home question-training entry was not found");
         return;
       }
@@ -466,6 +466,7 @@ async function main() {
       const clicked = await evaluate(`(() => {
         const element = document.querySelector(${JSON.stringify(selector)});
         if (!(element instanceof HTMLElement) || element.matches(":disabled")) return false;
+        for (const disclosure of Array.from(document.querySelectorAll("details")).filter(item => item.contains(element) && item.querySelector("summary") !== element)) if (!disclosure.open) disclosure.querySelector("summary")?.click();
         element.click();
         return true;
       })()`);
@@ -473,17 +474,14 @@ async function main() {
     }
 
     async function readerState() {
-      return evaluate(`(() => {
+      return evaluate(`(async () => {
         const main = document.querySelector('main[data-app-view="reader"]');
-        const text = document.querySelector(".readerChrome .eyebrow")?.textContent?.trim() ?? "";
-        const pagePair = text.startsWith("Page ") ? text.slice(5).split(" · ")[0] : "";
-        const [page, pageCount] = pagePair.split("/").map((value) => Number(value.trim()));
-        return {
-          bookId: main?.getAttribute("data-book-id") ?? "",
-          page: Number.isFinite(page) ? page : null,
-          pageCount: Number.isFinite(pageCount) ? pageCount : null,
-          text
-        };
+        const text = document.querySelector(".readerProgressDetails summary")?.textContent?.trim() ?? "";
+        const page = Number(document.querySelector(".progressSummary strong")?.textContent?.match(/\\d+/)?.[0]);
+        const catalog = globalThis.__qaReaderCatalog ??= await (await fetch('/content/catalog.json')).json();
+        const pageCount = catalog.books.find(book => book.bookId === main?.dataset.bookId)?.pageCount;
+        return { bookId: main?.dataset.bookId ?? "", page: Number.isFinite(page) ? page : null,
+          pageCount: Number.isFinite(pageCount) ? pageCount : null, text };
       })()`);
     }
 
@@ -496,11 +494,12 @@ async function main() {
     }
 
     async function backToLibrary() {
-      await clickSelector('[aria-label="返回书库"]', "back-to-library control");
+      await clickSelector('[data-reader-back]', "back-to-library control");
       await waitFor("materials route", () => evaluate(`document.querySelector('[data-app-view]')?.dataset.appView === 'library'`));
     }
 
     async function runCase(name, fn) {
+      if (process.env.QA_MATURITY_CASES && !process.env.QA_MATURITY_CASES.split(",").includes(name)) return;
       const caseStarted = Date.now();
       try {
         const evidence = await fn();
@@ -735,6 +734,7 @@ async function main() {
       })()`);
       assert(jumped, "Page 51 TOC result could not be activated");
       await waitForReader(mainBookId, 51, 449);
+      await clickSelector(".readerProgressDetails summary", "expanded page progress after chapter jump");
       await waitFor("active page in visible chapter rail", () => evaluate(`(() => {
         const container = document.querySelector(".chapterRail");
         const active = container?.querySelector(".sectionPill.active");
@@ -742,7 +742,10 @@ async function main() {
         const activeRect = active?.getBoundingClientRect();
         return Boolean(containerRect && activeRect && active?.textContent?.trim() === "51" &&
           activeRect.left >= containerRect.left - 1 && activeRect.right <= containerRect.right + 1);
-      })()`));
+      })()`)).catch(async error => {
+        error.details = await evaluate(`(() => {const container=document.querySelector('.chapterRail'),active=container?.querySelector('.active');return {open:document.querySelector('.readerProgressDetails')?.open,scrollLeft:container?.scrollLeft,container:container?.getBoundingClientRect().toJSON(),active:active?.getBoundingClientRect().toJSON(),page:active?.textContent};})()`);
+        throw error;
+      });
       const rail = await evaluate(`(() => {
         const container = document.querySelector(".chapterRail");
         const active = container?.querySelector(".sectionPill.active");
@@ -966,13 +969,14 @@ async function main() {
         vocab: JSON.parse(localStorage.getItem(${JSON.stringify(storageKeys.vocab)}) ?? "[]"),
         progress: JSON.parse(localStorage.getItem(${JSON.stringify(storageKeys.questionProgress)}) ?? "{}"),
         streak: JSON.parse(localStorage.getItem(${JSON.stringify(storageKeys.streak)}) ?? "{}"),
-        correctionKeys: Object.keys(localStorage).filter((key) => key.startsWith("six-sigma-study:context-corrections:v1:"))
+        correctionKeys: Object.keys(localStorage).filter((key) => key.startsWith("six-sigma-study:context-corrections:v1:")),
+        correctionCounts: Object.keys(localStorage).filter(key => key.startsWith("six-sigma-study:context-corrections:v1:")).map(key => JSON.parse(localStorage.getItem(key) ?? "{}").corrections?.length ?? -1)
       }))()`);
 
       await cdp.send("Page.reload", { ignoreCache: true });
       await waitForHome();
       const homeAfterReload = await evaluate(`(() => ({
-        materialSummary: document.querySelector(".fv-daily button:nth-child(2)")?.textContent?.trim() ?? "",
+        materialSummary: document.querySelector(".desk-row:nth-child(2)")?.textContent?.trim() ?? "",
         currentNav: document.querySelector('nav[aria-label="主导航"] [aria-current="page"] strong')?.textContent?.trim() ?? ""
       }))()`);
       await clickPrimaryNav("单词");
@@ -994,9 +998,10 @@ async function main() {
       assert(immediatelyAfterClear.vocab.length === 0, "Vocabulary remained after normal clear", immediatelyAfterClear);
       assert(Object.keys(immediatelyAfterClear.progress).length === 0, "Question progress remained after normal clear", immediatelyAfterClear);
       assert(Number(immediatelyAfterClear.streak.streak ?? 0) === 0, "Old streak remained after normal clear", immediatelyAfterClear);
-      assert(immediatelyAfterClear.correctionKeys.length === 0, "Context corrections from another book remained after local-data clear", immediatelyAfterClear);
-      // Zero streak is now shown on Review; home shows category guidance instead.
-      assert(homeAfterReload.materialSummary.includes("面试") && !homeAfterReload.materialSummary.includes("已连续学习") && streakAfterReload === "连续学习 0 天", "Old streak revived after reload", { homeAfterReload, streakAfterReload });
+      // The active-book effect may recreate an empty envelope; no correction record may survive.
+      assert(immediatelyAfterClear.correctionCounts.every(count => count === 0), "Context correction records remained after local-data clear", immediatelyAfterClear);
+      // The compact home no longer repeats the streak; verify its navigation and the live Review zero state.
+      assert(homeAfterReload.currentNav === "学习" && streakAfterReload === "连续学习 0 天", "Old streak revived after reload", { homeAfterReload, streakAfterReload });
       assert(Number(persistedAfterReload.streak.streak ?? 0) === 0, "Old streak persisted again after navigation", persistedAfterReload);
       assert(vocabAfterReload === "0 个待复习", "Old vocabulary revived after reload", { vocabAfterReload, persistedAfterReload });
       assert(questionsAfterReload.summary.startsWith("0/") && questionsAfterReload.action.includes("开始练习"), "Old question progress revived after reload", questionsAfterReload);
@@ -1219,6 +1224,9 @@ async function main() {
       await waitForHome();
       await waitFor("home scroll reset", () => evaluate(`window.scrollY === 0`));
       const homeScroll = await evaluate(`window.scrollY`);
+      // Keep a genuinely scrollable source after the compact home redesign, without adding fake content.
+      await setViewport(390, 360);
+      await sleep(80);
       await evaluate(`window.scrollTo({ top: 320, behavior: "instant" })`);
       const homeBeforeActive = await evaluate(`window.scrollY`);
       assert(homeBeforeActive > 100, "Home fixture did not become scrollable for active-navigation testing", { homeBeforeActive });

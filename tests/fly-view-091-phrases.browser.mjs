@@ -149,6 +149,7 @@ try {
   checks.push({ name: "synthetic-backup-import-through-ui", materials: 9 });
 
   phase = "category discovery";
+  await click(".fv-library-navigation > summary");
   await textButton("求职面试", ".fv-library-directions"); await count(3);
   await textButton("自我介绍", ".fv-library-facets"); await count(1);
   assert.ok(await evaluate("document.querySelector('.fv-material-card h2').textContent.includes('自我介绍')"));
@@ -194,7 +195,7 @@ try {
   checks.push({ name: "ordinary-word-lookup-remains-normal", passed: true });
 
   phase = "authored academic phrase";
-  await click("[aria-label='返回书库']"); await view("library");
+  await click("[data-reader-back]"); await view("library");
   await textButton("雅思英语", ".fv-library-directions"); await textButton("阅读", ".fv-library-facets");
   await textButton("填空与简答", ".fv-library-topics"); await count(1);
   await click(".fv-material-main"); await view("reader");

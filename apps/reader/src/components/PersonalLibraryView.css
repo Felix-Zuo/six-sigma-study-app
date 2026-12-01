@@ -65,3 +65,59 @@
   .fv-library-directions em { font-size: 9px; }
   .fv-library-browser .fv-material-main { padding-inline: 15px; }
 }
+
+/* A compact index on paper: material content leads; management stays optional. */
+.appShell.page-library {
+  --app-bg: #fff; --surface: #fff; --surface-muted: #f4f6fa; --text: #24334c;
+  --heading: #14233e; --text-muted: #68758a; --accent: #2855c5;
+  --accent-strong: #244eb3; --accent-soft: #eef3ff; --border: #e1e6ee;
+  background: var(--app-bg);
+}
+.appShell.page-library[data-theme="dark"] {
+  --app-bg: #131d2e; --surface: #182438; --surface-muted: #202e44; --text: #d8e1ef;
+  --heading: #f2f6ff; --text-muted: #a6b4ca; --accent: #8eadff;
+  --accent-strong: #a9c0ff; --accent-soft: #263957; --border: #33425a;
+}
+.page-library .fv-library-browser { gap: 16px; }
+.page-library .fv-library-scope { padding: 0; gap: 24px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; }
+.page-library .fv-library-scope > button { justify-content: flex-start; flex: 0 1 auto; padding: 12px 0; border-radius: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 14px; }
+.page-library .fv-library-scope > button[aria-pressed="true"] { color: var(--accent-strong); border-bottom-color: var(--accent); box-shadow: none; background: transparent; }
+.page-library .fv-library-tools .fv-search { border-radius: 8px; background: var(--surface-muted); border: 0; }
+.page-library .fv-library-tools .fv-search input { font-size: 16px; }
+.page-library .fv-library-kind { display: flex; flex-wrap: wrap; gap: 2px 6px; }
+.page-library .fv-library-kind button { min-height: 44px; padding: 8px 12px; border: 0; border-radius: 6px; color: var(--text-muted); background: transparent; font-size: 13px; }
+.page-library .fv-library-kind button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.page-library .fv-library-navigation { display: block; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+.page-library .fv-library-navigation > summary { min-height: 44px; cursor: pointer; color: var(--heading); font-size: 13px; line-height: 1.6; padding: 10px 0; }
+.page-library .fv-library-navigation > summary small { color: var(--text-muted); font-size: 11px; margin-left: 12px; overflow-wrap: anywhere; }
+.page-library .fv-library-navigation[open] > summary { margin-bottom: 8px; }
+.page-library .fv-library-navigation .fv-library-directions { gap: 6px; }
+.page-library .fv-library-directions > button { min-height: 60px; border-radius: 6px; padding: 10px; }
+.page-library .fv-library-directions em { font-size: 11px; }
+.page-library .fv-library-facets { margin-top: 12px; }
+.page-library .fv-library-topics { margin-top: 8px; }
+.page-library .fv-library-result-heading { padding-top: 5px; }
+.page-library .fv-library-result-heading strong { font-size: 14px; }
+.page-library .fv-library-result-heading p > span { font-size: 12px; }
+.page-library .fv-material-list { display: block; }
+.page-library .fv-material-card { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; box-shadow: none; padding: 0 0 8px; margin: 0 0 12px; }
+.page-library .fv-material-main { padding: 18px 0 4px; }
+.page-library .fv-material-meta { justify-content: flex-start; gap: 12px; }
+.page-library .fv-material-meta > span { background: transparent; color: var(--accent-strong); border: 0; border-radius: 0; padding: 0; font-size: 11px; }
+.page-library .fv-material-meta > small { color: var(--text-muted); font-size: 11px; }
+.page-library .fv-material-main h2 { font-size: 21px; line-height: 1.5; letter-spacing: -.025em; font-weight: 650; margin: 10px 0; }
+.page-library .fv-material-main p { font-size: 14px; line-height: 1.8; color: var(--text-muted); -webkit-line-clamp: 2; }
+.page-library .fv-material-main footer { font-size: 11px; margin-top: 12px; }
+.page-library .fv-material-management { color: var(--text-muted); }
+.page-library .fv-material-management > summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-size: 12px; }
+.page-library .fv-material-management .fv-material-actions { padding: 0; gap: 10px; }
+.page-library .fv-material-management .fv-material-actions button { font-size: 12px; }
+.page-library .fv-library-books .fv-book-row { padding: 18px 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; }
+.page-library .fv-library-books .fv-book-row strong { font-size: 16px; line-height: 1.7; }
+.page-library .fv-library-books .fv-book-row small { font-size: 12px; }
+.page-library .fv-library-browser summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media(max-width:360px) {
+  .page-library .fv-library-kind button { padding-inline: 9px; }
+  .page-library .fv-library-navigation > summary small { display: block; margin-left: 16px; }
+  .page-library .fv-library-browser .fv-material-main { padding-inline: 0; }
+}

@@ -1,13 +1,13 @@
 // Verified private APK; public metadata contains no credentials.
 export const releaseManifest = {
-  "version": "0.9.2-beta",
-  "versionCode": 902,
+  "version": "0.10.0-beta",
+  "versionCode": 1000,
   "notes": [
-    "首页新增每日晨读、学习日报和四周学习计划。",
-    "连接个人空间可同步阅读与复习摘要；在「我的」开启北京时间 07:30 和 16:30 的学习提醒。"
+    "FLY view 启用全新图标、钴蓝色与纸面阅读设计。文章、口语练习和笔记各有清晰的阅读布局。",
+    "连接个人空间后自动接收新材料、补传离线学习记录。Android 在后台检查，并在内容准备好后通知。"
   ],
   "apkUrl": "https://fly-view-personal.vercel.app/api/download",
-  "sha256": "11c005faa4cf1d2d8832a5ccc87ecaa533d7cb2a757f1885dbd44f822fc86f76",
-  "size": 41856073,
-  "publishedAt": "2026-12-01T16:57:39.150Z"
+  "sha256": "07b8653282548e69ae486d76e2ff3c387a766655a87f8581aa77bc32f38b04f6",
+  "size": 42056922,
+  "publishedAt": "2026-12-01T18:15:32.557Z"
 };

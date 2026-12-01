@@ -6,6 +6,9 @@ export type DailyReminderStatus = {
   timezone: "Asia/Shanghai";
   article: boolean;
   report: boolean;
+  materials?: boolean;
+  updates?: boolean;
+  backgroundDelivery?: boolean;
   notificationsAllowed: boolean;
   permission: "granted" | "denied" | "prompt" | "prompt-with-rationale";
   exactAllowed: boolean;
@@ -15,7 +18,7 @@ export type DailyReminderStatus = {
 
 interface NativeDailyRemindersPlugin {
   getStatus(): Promise<DailyReminderStatus>;
-  configure(options: { article: boolean; report: boolean }): Promise<DailyReminderStatus>;
+  configure(options: { article: boolean; report: boolean; materials?: boolean; updates?: boolean }): Promise<DailyReminderStatus>;
   requestNotificationPermission(): Promise<DailyReminderStatus>;
   openNotificationSettings(): Promise<DailyReminderStatus>;
   openExactAlarmSettings(): Promise<DailyReminderStatus>;
@@ -61,10 +64,10 @@ export async function getDailyReminderStatus(): Promise<DailyReminderStatus> {
   return supportsDailyReminders() ? NativeDailyReminders.getStatus() : { ...unavailableStatus };
 }
 
-export async function setDailyReminders(options: { article: boolean; report: boolean }): Promise<DailyReminderStatus> {
+export async function setDailyReminders(options: { article: boolean; report: boolean; materials?: boolean; updates?: boolean }): Promise<DailyReminderStatus> {
   requireNative();
   if (!options || typeof options.article !== "boolean" || typeof options.report !== "boolean") throw new Error("提醒开关格式无效。");
-  return NativeDailyReminders.configure({ article: options.article, report: options.report });
+  return NativeDailyReminders.configure({ ...options });
 }
 
 export async function requestDailyNotificationPermission(): Promise<DailyReminderStatus> {

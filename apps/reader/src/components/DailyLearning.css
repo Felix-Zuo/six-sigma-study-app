@@ -1,38 +1,26 @@
-.fv-daily-learning{margin:0 auto 24px;width:100%;max-width:1120px;padding:24px;border:1px solid var(--border,#ddd9cf);border-radius:24px;background:var(--surface,#fffdf7);color:var(--text,#262a24);box-sizing:border-box}
-.fv-daily-learning>header{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:18px}
-.fv-daily-learning>header div>span{font-size:10px;letter-spacing:.15em;color:var(--text-muted,#72776b)}
-.fv-daily-learning h2{font-size:22px;line-height:1.35;margin:5px 0 0}
-.fv-daily-learning time{font-size:15px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.fv-daily-learning time small{display:block;margin-top:4px;color:var(--text-muted,#72776b);font-size:10px}
-.fv-daily-learning-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.fv-daily-learning-card{min-width:0;padding:18px;border:1px solid var(--border,#ddd9cf);border-radius:16px;background:var(--surface-muted,#f8f7f1);display:flex;flex-direction:column}
-.fv-daily-learning-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.fv-daily-learning-card-top>span{display:flex;align-items:center;gap:8px;min-width:0}
-.fv-daily-learning-card-top strong{font-size:15px}
-.fv-daily-learning-card-top small{font-size:11px;color:var(--text-muted,#72776b);font-variant-numeric:tabular-nums}
-.fv-daily-learning-state{font-size:12px;line-height:1.6;margin:15px 0 6px;color:var(--text-muted,#72776b)}
-.fv-daily-learning-state.is-delivered{color:#3a6349}
-.fv-daily-learning-state small{font-size:11px;color:var(--text-muted,#72776b)}
-.fv-daily-learning-description{margin:0 0 18px;font-size:13px;line-height:1.65;overflow-wrap:anywhere;flex:1}
-.fv-daily-learning-actions{display:flex;gap:8px;align-items:center}
-.fv-daily-learning button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;max-width:100%;border:1px solid var(--border,#ddd9cf);border-radius:10px;padding:9px 12px;background:var(--surface,#fffdf7);color:inherit;font:inherit;font-size:12px;cursor:pointer;white-space:normal}
-.fv-daily-learning button:hover{border-color:#8e9d82}
-.fv-daily-learning button:focus-visible{outline:3px solid #71916a;outline-offset:3px}
-.fv-daily-learning button:disabled{opacity:.55;cursor:wait}
-.fv-daily-learning button svg{flex:none}
-.fv-daily-learning-actions>button:first-child{flex:1;font-weight:650}
-.fv-daily-learning button.fv-daily-learning-refresh{flex:none;width:42px;padding:8px}
-.fv-daily-learning-plan{display:flex;gap:12px;align-items:center;margin-top:15px;padding:16px 0 0;border-top:1px solid var(--border,#ddd9cf)}
-.fv-daily-learning-plan>svg{flex:none;color:var(--text-muted,#72776b)}
-.fv-daily-learning-plan>div{min-width:0;flex:1}
-.fv-daily-learning-plan strong{font-size:13px;display:block;line-height:1.5}
-.fv-daily-learning-plan span{display:block;font-size:11px;line-height:1.6;margin-top:4px;color:var(--text-muted,#72776b);overflow-wrap:anywhere}
-.fv-daily-learning-plan>button{flex:none}
-.fv-daily-learning-hint{font-size:11px;line-height:1.65;color:var(--text-muted,#72776b);margin:10px 0 0}
-.fv-daily-learning-notice{padding:14px;border-radius:12px;background:var(--surface-muted,#f8f7f1);border:1px solid var(--border,#ddd9cf);margin-bottom:14px}
-.fv-daily-learning-notice p{font-size:12px;line-height:1.65;overflow-wrap:anywhere;margin:0 0 8px}
-.fv-daily-learning-notice>div{display:flex;flex-wrap:wrap;gap:6px}
-.fv-daily-learning-opening{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;font-size:12px;line-height:1.6}
-.fv-daily-learning-opening button{flex:none}
-@media(max-width:600px){.fv-daily-learning{padding:18px 14px;border-radius:20px;margin-bottom:18px}.fv-daily-learning-grid{gap:10px}.fv-daily-learning-card{padding:13px 11px}.fv-daily-learning-card-top{align-items:flex-start;flex-direction:column;gap:6px}.fv-daily-learning-card-top strong{font-size:13px}.fv-daily-learning-card-top svg{width:16px;height:16px}.fv-daily-learning-state{font-size:11px;margin-top:10px}.fv-daily-learning-state small{display:block}.fv-daily-learning-description{font-size:12px;margin-bottom:12px}.fv-daily-learning-actions{gap:4px}.fv-daily-learning-actions>button:first-child{padding:8px 5px;font-size:11px}.fv-daily-learning button.fv-daily-learning-refresh{width:34px;min-width:34px}.fv-daily-learning-plan{gap:8px}.fv-daily-learning-plan>svg{display:none}.fv-daily-learning-plan>button{font-size:11px;padding:8px}.fv-daily-learning h2{font-size:21px}}
-@media(max-width:340px){.fv-daily-learning-grid{grid-template-columns:minmax(0,1fr)}.fv-daily-learning-card-top{flex-direction:row;align-items:center}.fv-daily-learning-state small{display:inline}.fv-daily-learning-plan{align-items:flex-start;flex-wrap:wrap}.fv-daily-learning-plan>div{flex-basis:100%}}
+.fv-daily-learning{color:#132139;margin:0 0 24px;min-width:0}
+.fv-daily-learning button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:10px;font:inherit;font-size:13px;font-weight:650;cursor:pointer;min-height:40px;padding:8px 12px;flex-shrink:0;color:#2451d8;background:#eef2fd}
+.fv-daily-learning button:disabled{opacity:.5;cursor:wait}
+.fv-daily-learning button:focus-visible{outline:3px solid #416ff2;outline-offset:3px}
+.fv-daily-learning-card{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(140px,.75fr);background:#fffdf8;border:1px solid #e7e8e8;border-radius:22px;overflow:hidden;min-height:280px;box-shadow:0 10px 32px #11234208}
+.fv-daily-learning-copy{padding:30px 28px;min-width:0;display:flex;flex-direction:column;align-items:flex-start}
+.fv-daily-learning-kicker{display:flex;flex-wrap:wrap;gap:12px;align-items:center;color:#52627a;font-size:12px;font-weight:650;letter-spacing:.03em}
+.fv-daily-learning-kicker>span{color:#2451d8}
+.fv-daily-learning h2{color:#14233c;font-family:Georgia,'Noto Serif SC',serif;font-size:clamp(23px,3vw,34px);font-weight:650;line-height:1.35;letter-spacing:-.025em;overflow-wrap:anywhere;margin:20px 0 12px}
+.fv-daily-learning-state{font-size:12px;line-height:1.65;color:#657089;margin:0 0 22px;overflow-wrap:anywhere}
+.fv-daily-learning-state.is-delivered{color:#52627a}
+.fv-daily-learning button.fv-daily-learning-primary{background:#2854df;color:#fff;min-height:46px;padding:11px 18px;margin-top:auto;border-radius:11px;font-size:14px;box-shadow:0 5px 14px #2854df20}
+.fv-daily-learning-art{min-width:0;overflow:hidden;background:#e8ebef}
+.fv-daily-learning-art img{width:100%;height:100%;display:block;object-fit:cover;object-position:center}
+.fv-daily-learning-secondary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:12px}
+.fv-daily-learning-report,.fv-daily-learning-plan{display:flex;align-items:center;gap:11px;min-width:0;padding:17px 16px;background:#fff;border:1px solid #e7e9ee;border-radius:14px}
+.fv-daily-learning-report>svg,.fv-daily-learning-plan>svg{color:#4564a0;flex-shrink:0}
+.fv-daily-learning-report>div,.fv-daily-learning-plan>div{flex:1;min-width:0}
+.fv-daily-learning-secondary strong{display:block;font-size:13px;color:#1e2e48}
+.fv-daily-learning-secondary span,.fv-daily-learning-secondary p{display:block;font-size:11px;line-height:1.6;color:#728098;margin:5px 0 0;overflow-wrap:anywhere}
+.fv-daily-learning-secondary button{font-size:12px;padding:6px 8px;background:transparent;min-width:40px}
+.fv-daily-learning-hint{font-size:12px;line-height:1.6;color:#728098;margin:10px 0 0}
+.fv-daily-learning-notice,.fv-daily-learning-opening{font-size:13px;line-height:1.6;padding:14px 16px;border:1px solid #d3ddf2;background:#f0f5ff;border-radius:12px;margin-bottom:14px;overflow-wrap:anywhere}
+.fv-daily-learning-notice p{margin:0 0 10px}.fv-daily-learning-notice>div{display:flex;flex-wrap:wrap;gap:8px}.fv-daily-learning-opening{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 0}
+@media(max-width:600px){.fv-daily-learning-card{grid-template-columns:minmax(0,1fr) minmax(110px,.7fr);min-height:260px;border-radius:18px}.fv-daily-learning-copy{padding:22px 17px}.fv-daily-learning-kicker{font-size:11px;gap:7px}.fv-daily-learning h2{font-size:24px;margin-top:18px}.fv-daily-learning-state{font-size:11px;margin-bottom:18px}.fv-daily-learning button.fv-daily-learning-primary{font-size:13px;padding:10px 13px}.fv-daily-learning-secondary{grid-template-columns:minmax(0,1fr);gap:9px;margin-top:10px}.fv-daily-learning-report,.fv-daily-learning-plan{padding:14px}.fv-daily-learning-opening{align-items:flex-start}}
+@media(max-width:350px){.fv-daily-learning-card{grid-template-columns:minmax(0,1fr) 96px}.fv-daily-learning-copy{padding:20px 14px}.fv-daily-learning h2{font-size:21px}.fv-daily-learning-primary svg{display:none}.fv-daily-learning-opening{flex-wrap:wrap}}

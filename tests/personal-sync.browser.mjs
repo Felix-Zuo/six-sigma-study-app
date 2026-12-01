@@ -266,5 +266,41 @@ await test("single request timeout and explicit report generation use guarded co
   } finally { window.fetch = previous; window.setTimeout = originalTimeout; Date.now = originalNow; }
 });
 
+await test("automatic polling checks a cheap token and imports arbitrary changes without repeated full scans", async () => {
+  const previous = window.fetch;
+  let token = 'a'.repeat(64), lists = 0, probes = 0;
+  let records = [fixture('token-arrival')];
+  window.fetch = async (input, options) => {
+    if (options.method === 'POST') return json({ material: JSON.parse(options.body).material });
+    const url = new URL(input);
+    if (url.searchParams.has('changeToken')) { probes++; return json({ token }); }
+    lists++; return json({ materials: records, hasMore: false });
+  };
+  try {
+    await sync.syncPersonalLibrary({ checkChanges: true });
+    const afterFirst = lists;
+    await sync.syncPersonalLibrary({ checkChanges: true });
+    assert(lists === afterFirst && probes === 2, 'unchanged token still enumerated library');
+    token = 'b'.repeat(64); records = [fixture('token-arrival-two')];
+    await sync.syncPersonalLibrary({ checkChanges: true });
+    assert(lists === afterFirst + 1 && (await library.listPersonalMaterials()).some(m => m.id === 'token-arrival-two'), 'changed token did not import new nondaily material');
+    // A malformed/unsupported change endpoint is bounded by a recent successful pull.
+    window.fetch = async input => { if (new URL(input).searchParams.has('changeToken')) return json({ materials: [], hasMore: false }); lists++; return json({ materials: [], hasMore: false }); };
+    await sync.syncPersonalLibrary({ checkChanges: true });
+    assert(lists === afterFirst + 1, 'legacy token fallback rescanned immediately');
+  } finally { window.fetch = previous; }
+});
+await test("pending report response stays pending and never masquerades as a generated report", async () => {
+  const previous = window.fetch; const originalNow = Date.now;
+  Date.now = () => Date.parse('2026-12-02T08:31:00Z');
+  try {
+    window.fetch = async () => json({ materialId: 'daily-report-2026-12-02', created: false, pending: true }, 202);
+    assert(await sync.requestDailyLearningReport('2026-12-02') === false, '202 was counted as a report');
+    window.fetch = async () => json({ materialId: 'wrong-report', created: false, pending: true }, 202);
+    let error; try { await sync.requestDailyLearningReport('2026-12-02'); } catch (e) { error = e; }
+    assert(error?.code === 'invalid-response', 'wrong pending ID was accepted');
+  } finally { window.fetch = previous; Date.now = originalNow; }
+});
+
 window.fetch = nativeFetch;
 await nativeFetch("/result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ok: results.every((item) => item.ok), tests: results }) });

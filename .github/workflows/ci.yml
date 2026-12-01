@@ -55,6 +55,12 @@ jobs:
         run: |
           node scripts/qa-personal-api.mjs
           node scripts/qa-daily-delivery.mjs
+          node scripts/qa-material-changes.mjs
+          node scripts/qa-cloud-reading.mjs
+          node scripts/qa-workflow-reading.mjs
+          node scripts/qa-cloud-delivery.mjs
+          node scripts/qa-web-push.mjs
+          node scripts/qa-native-background-sync.mjs
           node scripts/qa-daily-report-on-demand.mjs
           node scripts/qa-daily-reminders.mjs
           node scripts/qa-learning-activity.mjs
@@ -153,6 +159,9 @@ jobs:
           CHROME_PATH: /usr/bin/google-chrome
         run: |
           node tests/daily-learning.browser.mjs
+            node tests/background-sync.test.mjs
+            node scripts/qa-reader-experience.mjs
+            node scripts/qa-web-push-browser.mjs
           node scripts/qa-learning-activity-browser.mjs
 
       - name: Upload personal learning screenshots

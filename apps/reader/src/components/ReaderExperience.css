@@ -1,0 +1,63 @@
+/* Reader-only paper surface; existing global settings and study screens stay independent. */
+.appShell.appFrame.page-reader[data-app-view="reader"] {
+  --app-bg: #fff; --surface: #fff; --surface-muted: #f3f5f9;
+  --text: #24334c; --heading: #14233e; --heading-soft: #233b61; --text-muted: #68758a;
+  --accent: #2855c5; --accent-strong: #244eb3; --accent-soft: #eef3ff; --accent-text: #fff;
+  --border: #e1e6ee; --border-strong: #cbd4e3;
+  background: var(--app-bg); padding: 0 24px 40px; max-width: 800px; min-height: 100dvh;
+}
+.appShell.appFrame.page-reader[data-app-view="reader"][data-theme="dark"] {
+  --app-bg: #131d2e; --surface: #182438; --surface-muted: #202e44;
+  --text: #d8e1ef; --heading: #f2f6ff; --heading-soft: #d7e2f8; --text-muted: #a6b4ca;
+  --accent: #8eadff; --accent-strong: #a9c0ff; --accent-soft: #263957; --accent-text: #14233e;
+  --border: #33425a; --border-strong: #53637b;
+}
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerChrome { margin: 0 -24px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; background: var(--app-bg); }
+.appShell.appFrame.page-reader[data-app-view="reader"] .topBar { gap: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerToolbar { display: flex; align-items: center; gap: 6px; width: 100%; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .headerActions { width: auto; margin-left: auto; flex: 0 0 auto; flex-wrap: nowrap; gap: 2px; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .headerActions > button,
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerBack { flex: 0 0 auto; min-width: 44px; min-height: 44px; height: auto; border: 0; background: transparent; box-shadow: none; color: var(--text); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerBack { display: inline-flex; align-items: center; gap: 6px; padding-left: 0; color: var(--accent-strong); }
+.appShell.appFrame.page-reader[data-app-view="reader"] .headerActions > .modeButton { background: var(--accent-soft); color: var(--accent-strong); }
+.appShell.appFrame.page-reader[data-app-view="reader"] button:focus-visible,
+.appShell.appFrame.page-reader[data-app-view="reader"] summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerMenu { top: calc(100% + 8px); width: min(280px, calc(100vw - 32px)); padding: 12px; border-radius: 10px; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerMenu button { font-size: 13px; font-weight: 500; background: transparent; border: 0; }
+.readerProgressDetails > summary { min-height: 44px; padding: 10px 4px; color: var(--text-muted); font-size: 12px; cursor: pointer; }
+.readerProgressDetails > summary span { margin-left: 12px; }
+.readerProgressDetails[open] { padding-bottom: 6px; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerDocumentHeader { padding: 28px 0 24px; border-bottom: 1px solid var(--border); }
+.readerDocumentHeader .readerDocumentType { margin: 0 0 12px; color: var(--accent-strong); font-size: 12px; font-weight: 600; letter-spacing: .06em; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerDocumentHeader h1 { font-size: clamp(25px, 5.6vw, 34px); line-height: 1.4; letter-spacing: -.025em; overflow-wrap: anywhere; font-weight: 650; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerDocumentHeader h1:lang(en),
+.appShell.appFrame.page-reader[data-app-view="reader"] .sectionBody:lang(en) { font-family: Spectral, Georgia, serif; }
+.readerDocumentHeader .readerDocumentMeta { margin: 13px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerPanel { display: block; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .sectionBlock { padding: 25px 0; border-radius: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .sectionTitle { font-size: 24px; margin: 0 0 22px; overflow-wrap: anywhere; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .sectionMeta { color: var(--text-muted); font-size: 11px; font-weight: 500; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerText { font-size: calc(18px * var(--text-scale, 1)); line-height: 1.9; overflow-wrap: anywhere; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingBody { display: block; min-width: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingPart { margin: 0 0 1.15em; white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(18px * var(--text-scale, 1)); line-height: 1.9; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingPart:last-child { margin-bottom: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] h2.personalReadingPart { margin-top: 1.9em; margin-bottom: .8em; font-size: calc(20px * var(--text-scale, 1)); line-height: 1.5; font-weight: 650; letter-spacing: -.015em; color: var(--heading); }
+.appShell.appFrame.page-reader[data-app-view="reader"] h2.personalReadingPart:first-child { margin-top: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingQuestion { margin-top: 1.6em; padding-top: 1.1em; border-top: 1px solid var(--border); font-weight: 600; color: var(--heading); }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingList { padding-left: 1em; text-indent: -1em; }
+.appShell.appFrame.page-reader[data-app-view="reader"][data-material-kind="memo"] .personalReadingPart { font-size: calc(16px * var(--text-scale, 1)); line-height: 1.9; }
+.appShell.appFrame.page-reader[data-app-view="reader"][data-material-kind="memo"] h2.personalReadingPart { font-size: calc(20px * var(--text-scale, 1)); }
+.appShell.appFrame.page-reader[data-app-view="reader"] .wordToken { white-space: normal; overflow-wrap: anywhere; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingBody .fv-phrase-mark { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .25em; text-decoration-thickness: 1.5px; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .fv-phrase-hint { margin: 0 0 23px; padding: 0; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReaderEnd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 0; border-top: 1px solid var(--border); }
+.personalReaderEnd > p { color: var(--text-muted); font-size: 13px; margin: 0; }
+.personalReaderEnd button { border: 0; background: transparent; color: var(--accent-strong); min-height: 44px; font-size: 13px; padding: 8px 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .chapterCompletion { padding: 24px 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerWatermark { margin-top: 24px; font-size: 10px; color: var(--text-muted); }
+@media (max-width: 360px) {
+  .appShell.appFrame.page-reader[data-app-view="reader"] { padding-inline: 18px; }
+  .appShell.appFrame.page-reader[data-app-view="reader"] .readerChrome { margin-inline: -18px; padding-inline: 12px; }
+  .appShell.appFrame.page-reader[data-app-view="reader"] .readerBack { font-size: 12px; gap: 2px; }
+  .appShell.appFrame.page-reader[data-app-view="reader"] .headerActions > button { padding-inline: 8px; font-size: 12px; }
+}

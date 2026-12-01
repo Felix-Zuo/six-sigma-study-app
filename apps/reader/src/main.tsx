@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./styles.css";
 import "./personal.css";
+import "./edition.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

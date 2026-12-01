@@ -87,7 +87,7 @@ try {
     assert.ok(await evaluate(`(() => {const e=Array.from(document.querySelector(${JSON.stringify(scope)})?.querySelectorAll('button')||[]).find(e=>e.textContent.trim()===${JSON.stringify(label)});e?.scrollIntoView({block:'center'});e?.click();return Boolean(e)})()`), `Missing button ${label}`);
   };
   const fill = async (selector, value) => {
-    assert.ok(await evaluate(`(() => {const e=document.querySelector(${JSON.stringify(selector)});if(!e)return false;Object.getOwnPropertyDescriptor(e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`), `Missing field ${selector}`);
+    assert.ok(await evaluate(`(() => {const e=document.querySelector(${JSON.stringify(selector)});if(!e)return false;for(const d of Array.from(document.querySelectorAll('details')).filter(d=>d.contains(e)))if(!d.open)d.querySelector('summary')?.click();Object.getOwnPropertyDescriptor(e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`), `Missing field ${selector}`);
   };
   const view = (name) => until(`view ${name}`, () => evaluate(`document.querySelector('[data-app-view]')?.dataset.appView===${JSON.stringify(name)} && !document.documentElement.dataset.transitionKind`));
   const nav = async (label, target) => { await button(label, "nav[aria-label='主导航']"); await view(target); };
@@ -106,8 +106,8 @@ try {
   await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await cdp("Page.navigate", { url: appUrl });
   await view("home");
-  await until("new home", () => evaluate("Boolean(document.querySelector('.fv-home h1'))"));
-  assert.match(await evaluate("document.querySelector('.fv-home h1').textContent"), /自己的语言/);
+  await until("new home", () => evaluate("Boolean(document.querySelector('.fly-masthead'))"));
+  assert.match(await evaluate("document.querySelector('.fly-masthead').textContent"), /FLY view/);
   await screenshot("mobile-home");
 
   phase = "chat draft and no-key recovery";
@@ -158,13 +158,13 @@ try {
   await click("[aria-label='打开阅读工具']"); await click("[aria-label='收藏当前内容']");
   await click("[aria-label='打开阅读工具']");
   await screenshot("reader");
-  await click("[aria-label='返回书库']"); await view("library");
+  await click("[data-reader-back]"); await view("chat"); await nav("材料", "library");
   await screenshot("materials");
   await cdp("Page.reload"); await view("home"); await nav("材料", "library");
   await until("materials persist", () => evaluate("document.querySelectorAll('.fv-material-card').length===2"));
   await nav("复习", "vocab");
   assert.ok(await evaluate("document.body.textContent.includes('coordinate')"), "Saved vocabulary remains visible after refresh");
-  await nav("学习", "home"); await button("阅读收藏", ".fv-quick-links"); await view("favorites");
+  await nav("学习", "home"); await button("收藏", ".desk-tools"); await view("favorites");
   assert.ok(await evaluate("document.body.textContent.includes('供应商沟通练习')"), "Personal reading favorite survives reload");
   checks.push({ name: "mock-collection-bilingual-lookup-vocab-favorite-refresh", passed: true });
 
@@ -190,7 +190,7 @@ try {
   await until("textbook catalog", () => evaluate("Boolean(document.querySelector('.fv-book-row'))"));
   await click(".fv-book-row"); await view("reader");
   await until("legacy manual content", () => evaluate("document.querySelector('.readerPanel')?.textContent.includes('Six Sigma') && document.querySelector('.readerPanel').textContent.length>100"));
-  assert.ok(await evaluate("document.querySelector('.topBar').textContent.includes('Six Sigma') || document.querySelector('.topBar').textContent.includes('六西格玛')"));
+  assert.ok(await evaluate("document.querySelector('.readerPanel h1').textContent.includes('Six Sigma') || document.querySelector('.readerPanel h1').textContent.includes('六西格玛')"));
   const legacyGeometry = await evaluate("({width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,elements:Array.from(document.querySelectorAll('body *')).map(e=>({tag:e.tagName,cls:typeof e.className==='string'?e.className:'',left:e.getBoundingClientRect().left,right:e.getBoundingClientRect().right,width:e.getBoundingClientRect().width})).filter(e=>e.left<0||e.right>document.documentElement.clientWidth+.1)})");
   fs.writeFileSync(path.join(artifacts, "legacy-reader-geometry.json"), JSON.stringify(legacyGeometry, null, 2));
   await screenshot("legacy-reader");
@@ -202,7 +202,7 @@ try {
     checks.push({ name: `legacy-reader-${width}`, horizontalOverflow: overflow });
   }
   await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-  await click("[aria-label='返回书库']"); await view("library");
+  await click("[data-reader-back]"); await view("library");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await screenshot("desktop-materials"); await nav("学习", "home"); await evaluate("window.scrollTo(0,0)"); await screenshot("desktop-home");
   assert.equal(errors.length, 0, JSON.stringify(errors));

@@ -17,7 +17,7 @@ type Phase = "idle" | "checking" | "available" | "current" | "downloading" | "ve
 
 const sizeLabel = (size: number) => `${(size / 1024 / 1024).toFixed(1)} MB`;
 
-export function UpdateCenter({ endpoint, currentVersionCode = 902, currentVersion = "0.9.2-beta" }: UpdateCenterProps) {
+export function UpdateCenter({ endpoint, currentVersionCode = 1000, currentVersion = "0.10.0-beta" }: UpdateCenterProps) {
   const android = isAndroidUpdater();
   const [installed, setInstalled] = useState({ version: currentVersion, versionCode: currentVersionCode });
   const [release, setRelease] = useState<AppRelease | null>(null);
@@ -31,20 +31,38 @@ export function UpdateCenter({ endpoint, currentVersionCode = 902, currentVersio
 
   useEffect(() => {
     alive.current = true;
-    if (android) {
-      void getNativeUpdateStatus().then(status => {
-        if (!alive.current) return;
-        setInstalled({ version: status.version, versionCode: status.versionCode });
-        setDownloadReady(status.ready);
-        if (status.ready) setPhase("ready");
-      }).catch(() => { /* Version props remain the fallback on older native shells. */ });
+    let cancelled = false;
+    const attempt = ++requestId.current;
+    async function loadUpdate() {
+      let versionCode = currentVersionCode;
+      let ready = false;
+      if (android) {
+        try {
+          const status = await getNativeUpdateStatus();
+          if (cancelled || requestId.current !== attempt) return;
+          versionCode = status.versionCode;
+          ready = status.ready;
+          setInstalled({ version: status.version, versionCode });
+          setDownloadReady(ready);
+        } catch { /* The bundled version is available in older Android shells. */ }
+      }
+      if (cancelled || requestId.current !== attempt) return;
+      if (ready) { setPhase("ready"); return; }
+      try {
+        const latest = await checkAppRelease(endpoint);
+        if (cancelled || requestId.current !== attempt) return;
+        setRelease(latest);
+        setPhase(latest.versionCode > versionCode ? "available" : "current");
+      } catch { /* Manual retry remains available after a transient failure. */ }
     }
+    void loadUpdate();
     return () => {
+      cancelled = true;
       alive.current = false;
       requestId.current++;
       if (activeDownload.current) void cancelAppDownload().catch(() => undefined);
     };
-  }, [android]);
+  }, [android, endpoint, currentVersionCode]);
 
   const busy = ["checking", "downloading", "verifying", "installing"].includes(phase);
 
@@ -75,8 +93,8 @@ export function UpdateCenter({ endpoint, currentVersionCode = 902, currentVersio
       if (!alive.current) return;
       setPhase(result.status === "permission-required" ? "permission" : "installer");
       setMessage(result.status === "permission-required"
-        ? "请在系统页面允许飞阅安装应用，返回后点击“继续安装”。"
-        : "已打开系统安装页面。完成系统确认后，重新打开飞阅即可使用新版本。");
+        ? "请在系统页面允许FLY view安装应用，返回后点击“继续安装”。"
+        : "已打开系统安装页面。完成系统确认后，重新打开FLY view即可使用新版本。");
     } catch (error) {
       try { const status = await getNativeUpdateStatus(); if (alive.current) setDownloadReady(status.ready); } catch { /* Keep a retry action available. */ }
       showError(error);
@@ -111,7 +129,7 @@ export function UpdateCenter({ endpoint, currentVersionCode = 902, currentVersio
     <section className="update-center" aria-labelledby="update-center-heading">
       <div className="update-center__heading">
         <div>
-          <h3 id="update-center-heading">软件更新</h3>
+          <h3 id="update-center-heading" tabIndex={-1}>软件更新</h3>
           <p>当前版本 {installed.version}</p>
         </div>
         <span className="update-center__platform">{android ? "Android" : "网页版"}</span>

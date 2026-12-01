@@ -28,7 +28,7 @@ function openDatabase(): Promise<IDBDatabase> {
     request.onupgradeneeded=()=>{request.result.createObjectStore('meta',{keyPath:'key'});request.result.createObjectStore('days',{keyPath:'day'});};
     request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>{db.close();database=undefined;};resolve(db);};
     request.onerror=()=>{database=undefined;reject(new Error('学习统计无法保存到本机。'));};
-    request.onblocked=()=>{database=undefined;reject(new Error('请关闭其他飞阅窗口后重试学习统计。'));};
+    request.onblocked=()=>{database=undefined;reject(new Error('请关闭其他FLY view窗口后重试学习统计。'));};
   });
   return database;
 }

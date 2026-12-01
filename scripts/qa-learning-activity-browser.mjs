@@ -43,7 +43,7 @@ try{
   await click('[aria-label="单词释义"] .closeButton');
   await evaluate(`Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'))`);await sleep(250);const beforeHidden=await read();await sleep(5500);assert.deepEqual((await read()).reading,beforeHidden.reading);checks.push('hidden page does not accumulate time or word exposure');
   await evaluate(`delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'))`);
-  await click('[aria-label="返回书库"]');await view('library');await sleep(200);const exited=await read();await sleep(1500);assert.deepEqual((await read()).reading,exited.reading);checks.push('leaving reader flushes and stops the tracker');
+  await click('[data-reader-back]');await view('home');await sleep(200);const exited=await read();await sleep(1500);assert.deepEqual((await read()).reading,exited.reading);checks.push('leaving reader restores its home origin, flushes and stops the tracker');
   const term={id:'qa-daily-phrase',term:'work around',entryKind:'phrase',translation:'灵活安排',dictionaryMeaning:'灵活安排',bookId:'six-sigma-black-belt',bookTitle:'Public study fixture',chapter:1,chapterTitle:'Practice',page:1,sectionId:'qa',sourceText:'We can work around your schedule.',sourceTranslation:'我们可以配合你的时间。',exampleText:'We can work around your schedule.',exampleTranslation:'我们可以配合你的时间。',savedAt:new Date(Date.now()-60000).toISOString(),nextReviewAt:new Date(Date.now()-60000).toISOString(),status:'new',sourceType:'manual',reviewHistory:[],reviewCount:0};
   await evaluate(`localStorage.setItem('six-sigma-study:vocab:v1',${JSON.stringify(JSON.stringify([term]))});location.reload()`);await view('home');await nav('复习');await view('vocab');
   await until('review ready',()=>evaluate(`Boolean(document.querySelector('.vocabStartButton:not(:disabled)'))`));await click('.vocabStartButton');await until('quiz',()=>evaluate(`Boolean(document.querySelector('.flashUnknownAction'))`));await click('.flashUnknownAction');await until('rating',()=>evaluate(`Boolean(document.querySelector('.flashRatingActions'))`));
@@ -56,10 +56,10 @@ try{
   await until('private test memo',()=>evaluate(`[...document.querySelectorAll('.fv-material-card h2')].some(el=>el.textContent==='QA daily memo')`));
   const beforeMemo=await read();await evaluate(`[...document.querySelectorAll('.fv-material-card')].find(el=>el.querySelector('h2')?.textContent==='QA daily memo').querySelector('.fv-material-main').click()`);await view('reader');await sleep(6000);
   assert.deepEqual((await read()).reading,beforeMemo.reading);checks.push('reading a daily-report memo is excluded from English article statistics');
-  await click('[aria-label="返回书库"]');await view('library');await evaluate(`[...document.querySelectorAll('.fv-material-card')].find(el=>el.querySelector('h2')?.textContent==='QA quick article').querySelector('.fv-material-main').click()`);await view('reader');
+  await click('[data-reader-back]');await view('library');await evaluate(`[...document.querySelectorAll('.fv-material-card')].find(el=>el.querySelector('h2')?.textContent==='QA quick article').querySelector('.fv-material-main').click()`);await view('reader');
   await until('quick article English',()=>evaluate(`Boolean(document.querySelector('.readerPanel .wordToken'))`));await sleep(1000);
   await evaluate(`(()=>{const end=performance.now()+2200;while(performance.now()<end){};return true})()`);await sleep(1000);
-  await click('[aria-label="返回书库"]');await view('library');await sleep(250);assert.equal((await read()).reading.englishArticleCount,0);checks.push('a suspended interval and quick book exit cannot manufacture four-second article contact');
+  await click('[data-reader-back]');await view('library');await sleep(250);assert.equal((await read()).reading.englishArticleCount,0);checks.push('a suspended interval and quick book exit cannot manufacture four-second article contact');
   console.log(JSON.stringify({ok:true,checks,reading:afterReading.reading,review:reviewed.reviews},null,2));
 }finally{
   ws?.close();browser?.kill();await vite?.close();const resolved=path.resolve(profile);

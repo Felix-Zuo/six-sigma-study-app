@@ -93,11 +93,11 @@ async function main() {
   const routes = [];
   // 0.9 moves the library to its own route and question training to home.
   // Preserve the same transition/geometry assertions through current controls.
-  routes.push(await verifyRoute("home-to-vocabulary", () => click(".fv-daily", "词汇复习"), "vocab"));
+  routes.push(await verifyRoute("home-to-vocabulary", () => click(".fv-home", "词本复习"), "vocab"));
   routes.push(await verifyRoute("vocabulary-to-library", () => click('nav[aria-label="主导航"]', "材料"), "library"));
   routes.push(await verifyRoute("library-to-home", () => click('nav[aria-label="主导航"]', "学习"), "home"));
   routes.push(await verifyRoute("home-to-reader", () => click(".fv-continue"), "reader"));
-  routes.push(await verifyRoute("reader-to-library", () => click('[aria-label="返回书库"]'), "library"));
+  routes.push(await verifyRoute("reader-to-source-home", () => click('[data-reader-back]'), "home"));
 
   await cdp.send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }]

@@ -16,7 +16,7 @@ export function syncLearningActivity():Promise<{uploaded:number;status:LearningA
   inFlight=(async()=>{
     const connection=await getSavedConnection();
     if(!connection){publish({phase:'not-connected',message:'连接个人空间后才能同步学习统计；未收到数据不能视为没有学习。'});return {uploaded:0,status:'not-connected' as const};}
-    if(connection.endpoint!==SERVICE_URL)throw new Error('学习统计只允许同步到飞阅个人空间。');
+    if(connection.endpoint!==SERVICE_URL)throw new Error('学习统计只允许同步到FLY view个人空间。');
     if(navigator.onLine===false){publish({...status,phase:'offline',message:'学习统计保存在本机，联网后重试。'});return {uploaded:0,status:'offline' as const};}
     publish({...status,phase:'syncing',message:'正在同步学习统计…'});let uploaded=0;
     for(const snapshot of await listPendingLearningActivity()){

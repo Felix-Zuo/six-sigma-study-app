@@ -94,7 +94,7 @@ async function main() {
     localStorage.setItem("six-sigma-study:reader-preferences:v1", JSON.stringify({ theme: "light", textScale: "standard" }));
     location.reload();
   })()`);
-  await waitFor("Fly View opening", () => evaluate(`document.querySelector('[data-app-view="splash"] h1')?.textContent.trim() === "飞阅"`));
+  await waitFor("Fly View opening", () => evaluate(`document.querySelector('[data-app-view="splash"] h1')?.textContent.trim() === "FLY view"`));
   await waitFor("Fly View opening mark", () => evaluate(`(() => {
     const image = document.querySelector(".splashMark img");
     return Boolean(image?.complete && image?.naturalWidth > 0);
@@ -103,7 +103,7 @@ async function main() {
     const image = document.querySelector(".splashMark img");
     return {
       title: document.querySelector(".splashCopy h1")?.textContent?.trim(),
-      english: document.querySelector(".splashCopy .eyebrow")?.textContent?.trim(),
+      english: document.querySelector('.splashCopy [lang="en"]')?.textContent?.trim(),
       imageReady: Boolean(image?.complete && image?.naturalWidth),
       imageAlt: image?.getAttribute("alt"),
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
@@ -132,7 +132,7 @@ async function main() {
   })()`);
   await waitFor("home", () => evaluate(`document.querySelector('[data-app-view]')?.getAttribute('data-app-view') === 'home'`));
   const homeBrand = await evaluate(`(() => ({
-    brand: document.querySelector(".fv-brand")?.textContent?.trim(),
+    brand: document.querySelector(".fly-masthead")?.textContent?.trim(),
     title: document.title,
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
   }))()`);
@@ -189,8 +189,8 @@ async function main() {
   const masteredShot = await capture("05-mastered-vocabulary-expanded");
 
   const checks = {
-    openingBrand: splash.title === "飞阅" && splash.english === "Fly View" && splash.imageReady && splash.imageAlt === "" && splash.overflow <= 1,
-    homeBrand: homeBrand.brand?.includes("FLY VIEW") && homeBrand.title === "飞阅 · Fly View" && homeBrand.overflow <= 1,
+    openingBrand: splash.title === "FLY view" && splash.english === "For study and translation reference only. Non-commercial use." && splash.imageReady && splash.imageAlt === "" && splash.overflow <= 1,
+    homeBrand: homeBrand.brand?.includes("FLY view") && homeBrand.title === "FLY view" && homeBrand.overflow <= 1,
     semanticCollectionControls: plan.tags.length === 3 && plan.tags.every((tag) => tag === "BUTTON") && plan.aria.every(Boolean),
     collectionCountsVisible: plan.labels.some((label) => label.includes("2") && label.includes("教材词语")) && plan.labels.some((label) => label.includes("1") && label.includes("题目词语")) && plan.labels.some((label) => label.includes("1") && label.includes("已掌握")),
     touchTargets: plan.targets.every(({ width, height }) => width >= 44 && height >= 44) && plan.overflow <= 1,

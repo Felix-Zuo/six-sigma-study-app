@@ -1,5 +1,6 @@
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
+import { mergeNativeBackgroundInbox, startNativeBackgroundQueue } from "./backgroundSyncBridge";
 import { clearSavedConnection, getSavedConnection, saveSavedConnection, type SavedConnection } from "./appUpdates";
 import { acknowledgeMaterialsSynced, applyRemoteMaterials, listMaterialConflicts, listPendingMaterials, listPersonalMaterials,
   personalLibraryChangedEvent, validatePersonalMaterial, isPersonalMaterialCardEnrichment, type MaterialConflict, type PersonalMaterial } from "./personalLibrary";
@@ -16,7 +17,7 @@ export type PersonalSyncStatus = {
   conflicts?: number;
 };
 export class PersonalSyncError extends Error {
-  constructor(public readonly code: "not-connected" | "invalid-pairing" | "offline" | "timeout" | "auth" | "network" | "invalid-response" | "conflict" | "cancelled" | "deleted" | "not-due", message: string) {
+  constructor(public readonly code: "not-connected" | "invalid-pairing" | "offline" | "timeout" | "auth" | "network" | "invalid-response" | "conflict" | "cancelled" | "deleted" | "not-due" | "not-ready", message: string) {
     super(message); this.name = "PersonalSyncError";
   }
 }
@@ -25,6 +26,8 @@ const subscribers = new Set<(value: PersonalSyncStatus) => void>();
 let inFlight: Promise<PersonalSyncResult> | undefined;
 let activeController: AbortController | undefined;
 let connectionGeneration = 0;
+let lastChangeToken: string | undefined;
+let lastFullPullAt = 0;
 const materialRequests = new Set<AbortController>();
 
 function publish(value: PersonalSyncStatus): void {
@@ -47,7 +50,7 @@ function trustedConnection(value: unknown): SavedConnection {
   let endpoint: URL;
   try { endpoint = new URL(item.endpoint); } catch { throw new PersonalSyncError("invalid-pairing", "配对码中的空间地址无效。"); }
   if (endpoint.origin !== SERVICE_URL || !["", "/"].includes(endpoint.pathname) || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
-    throw new PersonalSyncError("invalid-pairing", "此配对码不属于飞阅个人空间，连接未建立。");
+    throw new PersonalSyncError("invalid-pairing", "此配对码不属于FLY view个人空间，连接未建立。");
   }
   if (item.token.length < 16 || item.token.length > 4096 || /\s/.test(item.token)) throw new PersonalSyncError("invalid-pairing", "配对码无效，请重新复制。");
   return { endpoint: SERVICE_URL, token: item.token };
@@ -150,8 +153,8 @@ export async function fetchPersonalMaterialById(id: string, options: { signal?: 
   }
 }
 
-/** Call only after an explicit report-opening action and an empty exact-ID GET. */
-export async function requestDailyLearningReport(date: string, options: { signal?: AbortSignal } = {}): Promise<void> {
+/** An empty exact-ID GET and acknowledged learning statistics precede creation. */
+export async function requestDailyLearningReport(date: string, options: { signal?: AbortSignal } = {}): Promise<boolean> {
   const today = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
   if (date !== today || Date.now() < Date.parse(`${date}T16:30:00+08:00`)) {
     throw new PersonalSyncError("not-due", "只能在当天北京时间 16:30 后查收并生成当日日报。");
@@ -171,18 +174,21 @@ export async function requestDailyLearningReport(date: string, options: { signal
     if (typeof navigator !== "undefined" && navigator.onLine === false) throw new PersonalSyncError("offline", "当前离线，联网后可重试查收日报。");
     const response = await request(connection, "/api/daily-report", "POST", { date }, controller.signal);
     current();
+    if (response.status === 202 && response.data.materialId === `daily-report-${date}` && response.data.pending === true && response.data.created === false) return false;
     if (response.status === 409) {
       const code = object(response.data.error).code;
       if (code === "material_deleted") throw new PersonalSyncError("deleted", "这份日报已移除，未重新生成。");
+      if (code === "activity_pending") return false;
       throw new PersonalSyncError("not-due", "这份日报暂不可生成，请在当天北京时间 16:30 后重试。");
     }
     if (response.status !== 200 || response.data.materialId !== `daily-report-${date}` || typeof response.data.created !== "boolean") {
       throw new PersonalSyncError("invalid-response", "日报生成确认不完整，请重新查收，不会打开其他材料。");
     }
+    return true;
   } finally { materialRequests.delete(controller); options.signal?.removeEventListener("abort", abort); }
 }
 
-async function runSync(): Promise<PersonalSyncResult> {
+async function runSync(checkChanges = false): Promise<PersonalSyncResult> {
   const generation = connectionGeneration;
   const controller = new AbortController();
   activeController = controller;
@@ -193,11 +199,25 @@ async function runSync(): Promise<PersonalSyncResult> {
     const saved = await getSavedConnection();
     if (!saved) throw new PersonalSyncError("not-connected", "尚未连接个人空间。连接后才能同步材料。");
     const connection = trustedConnection(saved);
+    const inbox = await mergeNativeBackgroundInbox();
+    current();
     if (typeof navigator !== "undefined" && navigator.onLine === false) throw new PersonalSyncError("offline", "当前离线，可以继续学习，恢复联网后会重试同步。");
     current();
     publish({ phase: "syncing", message: "正在同步学习材料…", lastSyncedAt: status.lastSyncedAt });
-    const result: PersonalSyncResult = { uploaded: 0, downloaded: 0, conflicts: [] };
+    const result: PersonalSyncResult = { uploaded: 0, downloaded: inbox.applied, conflicts: [] };
     const pending = await listPendingMaterials();
+    let changeToken: string | undefined;
+    if (checkChanges) {
+      try {
+        const changed = await request(connection, '/api/materials?changeToken=1', 'GET', undefined, controller.signal);
+        if (changed.status === 200 && typeof changed.data.token === 'string' && /^[a-f0-9]{64}$/.test(changed.data.token)) changeToken = changed.data.token;
+      } catch (error) {
+        current();
+        if (error instanceof PersonalSyncError && error.code === 'auth') throw error;
+        // Older servers and transient token failures fall back to a bounded pull.
+      }
+      current();
+    }
     for (const entry of pending) {
       current();
       const { baseRevision, ...material } = entry;
@@ -216,7 +236,9 @@ async function runSync(): Promise<PersonalSyncResult> {
     }
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
-    let hasMore = true;
+    const recentFullPull = lastFullPullAt > 0 && Date.now() >= lastFullPullAt && Date.now() - lastFullPullAt < 5 * 60_000;
+    let hasMore = !checkChanges || pending.length > 0 || (changeToken ? changeToken !== lastChangeToken : !recentFullPull);
+    const pulled = hasMore;
     let pageNumber = 0;
     while (hasMore) {
       current();
@@ -235,6 +257,7 @@ async function runSync(): Promise<PersonalSyncResult> {
       }
     }
     current();
+    if (pulled) { lastFullPullAt = Date.now(); lastChangeToken = changeToken; }
     result.conflicts = await listMaterialConflicts();
     publish({ phase: result.conflicts.length ? "conflict" : "synced", lastSyncedAt: new Date().toISOString(),
       uploaded: result.uploaded, downloaded: result.downloaded, conflicts: result.conflicts.length,
@@ -252,14 +275,15 @@ async function runSync(): Promise<PersonalSyncResult> {
   } finally { clearTimeout(timeout); if (activeController === controller) activeController = undefined; }
 }
 
-export function syncPersonalLibrary(): Promise<PersonalSyncResult> {
+export function syncPersonalLibrary(options: { checkChanges?: boolean } = {}): Promise<PersonalSyncResult> {
   if (inFlight) return inFlight;
-  const running = runSync();
+  const running = runSync(options.checkChanges);
   inFlight = running;
   void running.then(() => { if (inFlight === running) inFlight = undefined; }, () => { if (inFlight === running) inFlight = undefined; });
   return running;
 }
 async function cancelRunningSync(): Promise<void> {
+  lastChangeToken = undefined; lastFullPullAt = 0;
   connectionGeneration++;
   activeController?.abort();
   for (const controller of materialRequests) controller.abort();
@@ -290,7 +314,7 @@ export function startPersonalLibraryAutoSync(onChanged?: () => void): () => void
   let debounce: ReturnType<typeof setTimeout> | undefined;
   let awaitingFlight = false;
   let lastAttemptedPending = "";
-  const run = () => { void syncPersonalLibrary().then((result) => { if (!disposed && (result.downloaded || result.conflicts.length)) onChanged?.(); }).catch(() => { /* Status subscribers display failure; offline use continues. */ }); };
+  const run = () => { void syncPersonalLibrary({ checkChanges: true }).then((result) => { if (!disposed && (result.downloaded || result.conflicts.length)) onChanged?.(); }).catch(() => { /* Status subscribers display failure; offline use continues. */ }); };
   const localChanges = () => {
     if (disposed) return;
     if (debounce) clearTimeout(debounce);
@@ -318,13 +342,17 @@ export function startPersonalLibraryAutoSync(onChanged?: () => void): () => void
     }, 1200);
   };
   const visible = () => { if (document.visibilityState === "visible") run(); };
+  const interval = window.setInterval(visible, 60_000);
+  const stopNativeQueue = startNativeBackgroundQueue(() => { void mergeNativeBackgroundInbox().then(() => { if (!disposed) { onChanged?.(); run(); } }).catch(() => undefined); });
   window.addEventListener("online", run);
+  window.addEventListener("focus", visible);
   window.addEventListener(personalLibraryChangedEvent, localChanges);
   document.addEventListener("visibilitychange", visible);
   const nativeListener = Capacitor.isNativePlatform() ? CapacitorApp.addListener("appStateChange", (state) => { if (state.isActive && !disposed) run(); }).catch(() => null) : Promise.resolve(null);
   run();
   return () => {
-    disposed = true; if (debounce) clearTimeout(debounce);
+    disposed = true; stopNativeQueue(); clearInterval(interval); if (debounce) clearTimeout(debounce);
+    window.removeEventListener("focus", visible);
     window.removeEventListener("online", run); window.removeEventListener(personalLibraryChangedEvent, localChanges);
     document.removeEventListener("visibilitychange", visible);
     void nativeListener.then((listener) => listener?.remove()).catch(() => undefined);

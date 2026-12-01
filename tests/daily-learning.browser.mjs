@@ -44,7 +44,8 @@ const setup = `(() => {
   const hold=key=>new Promise((resolve,reject)=>{window.__qa.releases[key]=resolve;options.signal?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')),{once:true});});
   if(url.pathname==='/api/materials'){
    if(options.method==='POST')throw new Error('Synthetic daily acceptance must not upload user material');
-   if(!id){if(window.__qa.blockLists)await hold('list');return json({materials:[],hasMore:false});}
+   if(url.searchParams.has('changeToken')){const bytes=new TextEncoder().encode(JSON.stringify(window.__qa.cloud)+Math.floor(window.__qa.now/60000));const hash=await crypto.subtle.digest('SHA-256',bytes);return json({token:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')});}
+   if(!id){if(window.__qa.blockLists)await hold('list');return json({materials:Object.values(window.__qa.cloud).filter(m=>m.id!==window.__qa.wrongId),hasMore:false});}
    if(window.__qa.held[id])await hold(id);
    if(window.__qa.wrongId===id)return json({materials:[{...window.__qa.cloud[id],id:'wrong-returned-id'}],hasMore:false});
    return json({materials:window.__qa.cloud[id]?[window.__qa.cloud[id]]:[],hasMore:false});
@@ -52,6 +53,7 @@ const setup = `(() => {
   if(url.pathname==='/api/learning-activity'){const body=JSON.parse(options.body);return json({deviceId:body.deviceId,day:body.day,acceptedRevision:body.revision});}
   if(url.pathname==='/api/daily-report'){
    window.__qa.posts++;const body=JSON.parse(options.body);const reportId='daily-report-'+body.date;
+   if(!window.__qa.allowReport)return json({materialId:reportId,created:false,pending:true},202);
    window.__qa.cloud[reportId]={id:reportId,title:'合成学习日报 '+body.date,category:'general',kind:'memo',textEn:'',textZh:'设备记录未完整覆盖当天，缺失的学习情况未知。',terms:[],summary:'',createdAt:'2026-12-01T00:00:00.000Z',updatedAt:'2026-12-01T00:00:00.000Z',revision:1,source:'desktop'};
    return json({materialId:reportId,created:true});
   }
@@ -89,13 +91,13 @@ try {
  await cdp('Page.navigate',{url:appUrl});await view('home');
 
  phase='unpaired and normal pairing';
- await until('connection call to action',async()=>(await dailyText()).includes('需连接个人空间'));
- assert.ok(!(await dailyText()).includes('已送达'));await screenshot('mobile-unpaired');
+ await until('connection call to action',async()=>(await dailyText()).includes('连接个人空间后'));
+ assert.ok(!(await dailyText()).includes('已保存在本机'));assert.equal(await evaluate("document.querySelectorAll('.fv-daily-learning button').length"),1);assert.ok(!(await dailyText()).includes('今日学习回顾'));await screenshot('mobile-unpaired');
  await button('连接个人空间','.fv-daily-learning');await view('settings');
  const code=Buffer.from(JSON.stringify({endpoint:'https://fly-view-personal.vercel.app',token:'synthetic-only-daily-token'})).toString('base64url');
  await evaluate(`(()=>{const input=document.querySelector('#personal-pairing-code');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(code)});input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
  await button('连接并同步');await until('paired',()=>evaluate("document.body.textContent.includes('已连接个人空间')"));await button('学习','nav[aria-label="主导航"]');await view('home');
- await until('before release',async()=>(await dailyText()).includes('07:30 后可查看'));
+ await until('before release',async()=>(await dailyText()).includes('今日原文将在早晨更新'));
  assert.equal(await evaluate('window.__qa.posts'),0);await screenshot('mobile-before-release');
  checks.push({name:'unpaired-pair-through-settings-no-false-delivery',passed:true});
 
@@ -103,22 +105,22 @@ try {
  await evaluate(`window.__qa.cloud[${JSON.stringify(article('2026-12-02').id)}]=${JSON.stringify(article('2026-12-02'))};window.__qa.cloud['fly-learning-plan-v1']=${JSON.stringify(plan)};window.__qa.blockLists=true;window.__qa.wrongId='daily-reading-2026-12-02';window.__qaSetTime('2026-12-02T07:31:00+08:00');window.dispatchEvent(new Event('online'));`);
  await until('wrong ID rejected',async()=>(await dailyText()).includes('返回的材料与本次请求不一致'));
  assert.ok(!(await dailyText()).includes('Synthetic daily reading'));
- await evaluate("window.__qa.wrongId=null");await button('查收并打开','[data-daily-kind="article"]');await reader('daily-reading-2026-12-02');
+ await evaluate("window.__qa.wrongId=null");await button('重试打开','[data-daily-kind="article"]');await reader('daily-reading-2026-12-02');
  assert.ok(await evaluate("document.querySelector('.readerPanel').textContent.includes('quiet')"));await screenshot('mobile-reading');
- await back();await until('delivered',async()=>(await dailyText()).includes('已送达'));
+ await back();await until('delivered',async()=>(await dailyText()).includes('已保存在本机'));await screenshot('mobile-delivered');
  checks.push({name:'wrong-ID-blocked-exact-ID-open-during-stalled-full-sync',passed:true});
 
  phase='plan and offline saved copy';
  await button('查看计划','.fv-daily-learning');await reader('fly-learning-plan-v1');
  assert.ok(await evaluate("document.querySelector('.readerPanel').textContent.includes('下次练习目标')"));await back();
  await evaluate("window.__qa.offline=true;window.dispatchEvent(new Event('offline'));window.dispatchEvent(new Event('focus'))");
- await button('打开原文','[data-daily-kind="article"]');await reader('daily-reading-2026-12-02');await back();
+ await button('开始阅读','[data-daily-kind="article"]');await reader('daily-reading-2026-12-02');await back();
  checks.push({name:'plan-next-target-visible-and-offline-saved-article-readable',passed:true});
 
  phase='Shanghai midnight and expired notification';
  await evaluate("window.__qaSetTime('2026-12-03T00:01:00+08:00')");
  await until('next Shanghai day',()=>evaluate("document.querySelector('.fv-daily-learning')?.dataset.dailyDate==='2026-12-03'"));
- assert.ok(!(await evaluate("document.querySelector('[data-daily-kind=article]').textContent")).includes('已送达'));
+ assert.ok(!(await evaluate("document.querySelector('[data-daily-kind=article]').textContent")).includes('已保存在本机'));
  await evaluate("window.__qaSendUrl('flyview://daily?kind=article&date=2026-12-02')");
  await until('expired notification explanation',async()=>(await dailyText()).includes('2026-12-02 的旧提醒'));
  await screenshot('mobile-expired');await button('查看 2026-12-02','.fv-daily-learning-notice');await reader('daily-reading-2026-12-02');await back();
@@ -149,21 +151,35 @@ try {
  await cdp('Page.reload');await reader('daily-reading-2026-12-04');await pause(1700);await reader('daily-reading-2026-12-04');await back();
  checks.push({name:'cold-launch-opens-saved-exact-ID-catalog-cannot-reset-reader',passed:true});
 
- phase='manual report only after passive pending notification';
- await evaluate("window.__qaSetTime('2026-12-04T17:00:00+08:00');window.__qaSendUrl('flyview://daily?kind=report&date=2026-12-04')");
- await until('passive report pending',()=>evaluate("document.querySelector('[data-daily-kind=report] .fv-daily-learning-state')?.textContent==='待送达'&&!document.querySelector('.fv-daily-learning-opening button')"));
- assert.equal(await evaluate('window.__qa.posts'),0);
- await button('查收并打开','[data-daily-kind="report"]');await reader('daily-report-2026-12-04');
- assert.equal(await evaluate('window.__qa.posts'),1);
+ phase='automatic report waits for useful records, then arrives without a check-in';
+ await evaluate("window.__qaSetTime('2026-12-04T17:00:00+08:00')");
+ await until('automatic report attempted',()=>evaluate("window.__qa.posts>0&&!window.__qa.cloud['daily-report-2026-12-04']"));
+ await until('empty snapshot stays pending',async()=>(await dailyText()).includes('等待学习记录整理'));
+ assert.equal(await evaluate("!!document.querySelector('[data-daily-kind=report] button')"),false);
+ await evaluate("window.__qa.allowReport=true;window.__qaSetTime('2026-12-04T17:02:00+08:00')");
+ await until('report automatically cached',()=>evaluate("!!document.querySelector('[data-daily-kind=report] button[aria-label=打开日报]')"));
+ const postsAfterCreated=await evaluate('window.__qa.posts');
+ await click('[data-daily-kind="report"] button[aria-label="打开日报"]');await reader('daily-report-2026-12-04');
  assert.ok(await evaluate("document.querySelector('.readerPanel').textContent.includes('缺失的学习情况未知')"));await screenshot('mobile-report');
- await back();await button('打开日报','[data-daily-kind="report"]');await reader('daily-report-2026-12-04');assert.equal(await evaluate('window.__qa.posts'),1);await back();
- checks.push({name:'passive-notification-never-generates-manual-report-GET-POST-GET-and-no-repeat',passed:true});
+ await back();await evaluate("window.dispatchEvent(new Event('focus'))");await pause(250);
+ await click('[data-daily-kind="report"] button[aria-label="打开日报"]');await reader('daily-report-2026-12-04');assert.equal(await evaluate('window.__qa.posts'),postsAfterCreated);await back();
+ checks.push({name:'automatic-report-202-pending-no-empty-artifact-GET-POST-GET-no-repeat',passed:true});
+
+ phase='new ordinary private material arrives and notification opens saved copy';
+ const ordinary=fixture('synthetic-new-private-article','A new private reading');
+ await evaluate(`window.__qa.cloud[${JSON.stringify(ordinary.id)}]=${JSON.stringify(ordinary)};window.__qaSetTime('2026-12-04T17:04:00+08:00')`);
+ await button('材料','nav[aria-label="主导航"]');await view('library');
+ await until('arbitrary new material automatically in library',()=>evaluate("document.body.textContent.includes('A new private reading')"));
+ await button('学习','nav[aria-label="主导航"]');await view('home');
+ await evaluate("window.__qa.offline=true;window.__qaSendUrl('flyview://material?id=synthetic-new-private-article')");await reader(ordinary.id);await back();
+ checks.push({name:'full-library-auto-refresh-new-nondaily-material-offline-notification-open',passed:true});
+ await evaluate("window.__qa.offline=false");
 
  phase='deleted report and responsive home';
  const deleted={...fixture('daily-report-2026-12-05','Deleted synthetic report'),deletedAt:stamp};
  await evaluate(`window.__qa.cloud['daily-report-2026-12-05']=${JSON.stringify(deleted)};window.__qaSetTime('2026-12-05T17:00:00+08:00')`);
  await until('deleted report',async()=>(await dailyText()).includes('这份材料已移除'));
- await button('查收并打开','[data-daily-kind="report"]');await until('delete rechecked',()=>evaluate("!document.querySelector('.fv-daily-learning-opening button')"));assert.equal(await evaluate('window.__qa.posts'),1);await view('home');
+ await button('重试','[data-daily-kind="report"]');await until('delete rechecked',()=>evaluate("!document.querySelector('.fv-daily-learning-opening button')"));assert.equal(await evaluate('window.__qa.posts'),postsAfterCreated);await view('home');
  await screenshot('mobile-home');
  for(const width of [320,1280]){await cdp('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<600});await screenshot(width===320?'small-home':'desktop-home');}
  checks.push({name:'deleted-report-not-regenerated',passed:true});

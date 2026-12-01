@@ -1,6 +1,6 @@
 # 飞阅 (Fly View)
 
-**Beta 0.9.2** adds scheduled English readings, dated study reports, private learning summaries and Android reminders to the personal library and reader. See the [release history](CHANGELOG.md), [personal learning design](docs/fly-view-090.md) and [personal sync deployment](docs/personal-sync.md).
+**FLY view 0.10.0 beta** adds background delivery of reading material and study records, web push subscriptions and a redesigned mobile reader. See the [mobile interaction and visual design notes](docs/mobile-reading-design.zh.md). See the [release history](CHANGELOG.md), [personal learning design](docs/fly-view-090.md) and [personal sync deployment](docs/personal-sync.md).
 
 [![CI](https://github.com/Felix-Zuo/six-sigma-study-app/actions/workflows/ci.yml/badge.svg)](https://github.com/Felix-Zuo/six-sigma-study-app/actions/workflows/ci.yml)
 

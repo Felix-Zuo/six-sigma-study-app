@@ -34,10 +34,10 @@ export function DailyReminderSettings() {
     finally { acting.current = false; if (alive.current) setBusy(false); }
   }
 
-  async function toggle(kind: "article" | "report", enabled: boolean) {
+  async function toggle(kind: "article" | "report" | "materials" | "updates", enabled: boolean) {
     if (!status) return;
     await run(async () => {
-      const saved = await setDailyReminders({ article: status.article, report: status.report, [kind]: enabled });
+      const saved = await setDailyReminders({ article: status.article, report: status.report, materials: status.materials ?? true, updates: status.updates ?? true, [kind]: enabled });
       if (alive.current) setStatus(saved);
       // The switch is an explicit user action. Never prompt merely because the app opened.
       if (enabled && !saved.notificationsAllowed && saved.permission.startsWith("prompt")) {
@@ -47,18 +47,22 @@ export function DailyReminderSettings() {
     });
   }
 
-  const enabled = Boolean(status?.article || status?.report);
+  const enabled = Boolean(status?.article || status?.report || status?.materials || status?.updates);
   return <section className="daily-reminder-settings" aria-labelledby="daily-reminder-title">
-    <div className="daily-reminder-heading"><Bell size={19}/><div><h3 id="daily-reminder-title">每日提醒</h3><p>北京时间 · Asia/Shanghai</p></div></div>
+    <div className="daily-reminder-heading"><Bell size={19}/><div><h3 id="daily-reminder-title">自动送达与通知</h3><p>北京时间 · Asia/Shanghai</p></div></div>
     {status?.supported ? <>
-      <label className="daily-reminder-row"><span><strong>07:30 · 每日文章</strong><small>打开当天文章，继续阅读</small></span><input type="checkbox" role="switch" checked={status.article} disabled={busy} onChange={event => void toggle("article", event.target.checked)} aria-label="07:30 每日文章提醒"/></label>
-      <label className="daily-reminder-row"><span><strong>16:30 · 学习日报</strong><small>查看当天日报与学习建议</small></span><input type="checkbox" role="switch" checked={status.report} disabled={busy} onChange={event => void toggle("report", event.target.checked)} aria-label="16:30 学习日报提醒"/></label>
-      {enabled && !status.notificationsAllowed && <div className="daily-reminder-notice"><p>开关已保存，但系统通知尚未允许，暂时不会提醒。</p><button type="button" disabled={busy} onClick={() => void run(status.permission.startsWith("prompt") ? requestDailyNotificationPermission : openDailyNotificationSettings)}>{status.permission.startsWith("prompt") ? "允许通知" : "打开通知设置"}</button></div>}
-      {enabled && status.notificationsAllowed && <div className="daily-reminder-notice"><p><Clock3 size={14}/>{status.exactAllowed ? "精确提醒权限已开启" : "当前为普通提醒，系统可能延后送达"}</p>{!status.exactAllowed && <button type="button" disabled={busy} onClick={() => void run(openDailyExactAlarmSettings)}>允许准点提醒</button>}</div>}
-      <p className="daily-reminder-help">这是手机本地提醒，不代表内容已生成或云端已送达。点击后联网同步；未送达时显示等待状态。</p>
-      <p className="daily-reminder-help">重启、升级后保留开关。请允许飞阅后台运行；强行停止、关机或系统省电限制可能影响提醒，重新打开 App 后会恢复后续安排。</p>
+      <label className="daily-reminder-row"><span><strong>07:30 · 每日文章</strong><small>{status.backgroundDelivery ? "到点联网检查，保存成功后通知" : "到点提醒，点击后查看当天文章"}</small></span><input type="checkbox" role="switch" checked={status.article} disabled={busy} onChange={event => void toggle("article", event.target.checked)} aria-label="07:30 每日文章提醒"/></label>
+      <label className="daily-reminder-row"><span><strong>16:30 · 学习日报</strong><small>{status.backgroundDelivery ? "学习统计上传后生成，有真实记录才送达" : "到点提醒，点击后查看当天日报"}</small></span><input type="checkbox" role="switch" checked={status.report} disabled={busy} onChange={event => void toggle("report", event.target.checked)} aria-label="16:30 学习日报提醒"/></label>
+      {status.backgroundDelivery && <>
+        <label className="daily-reminder-row"><span><strong>新学习材料</strong><small>后台接收私人材料，点击通知直接阅读</small></span><input type="checkbox" role="switch" checked={status.materials ?? true} disabled={busy} onChange={event => void toggle("materials", event.target.checked)} aria-label="新学习材料通知"/></label>
+        <label className="daily-reminder-row"><span><strong>应用新版本</strong><small>发现更新后通知，安装仍由你确认</small></span><input type="checkbox" role="switch" checked={status.updates ?? true} disabled={busy} onChange={event => void toggle("updates", event.target.checked)} aria-label="应用新版本通知"/></label>
+      </>}
+      {enabled && !status.notificationsAllowed && <div className="daily-reminder-notice"><p>自动同步继续运行；系统通知未允许时不会弹出送达通知。</p><button type="button" disabled={busy} onClick={() => void run(status.permission.startsWith("prompt") ? requestDailyNotificationPermission : openDailyNotificationSettings)}>{status.permission.startsWith("prompt") ? "允许通知" : "打开通知设置"}</button></div>}
+      {enabled && status.notificationsAllowed && <div className="daily-reminder-notice"><p><Clock3 size={14}/>{status.exactAllowed ? "已允许到点唤醒检查，联网仍可能受省电影响" : "系统可能延后到点检查；联网成功后才通知"}</p>{!status.exactAllowed && <button type="button" disabled={busy} onClick={() => void run(openDailyExactAlarmSettings)}>允许到点检查</button>}</div>}
+      <p className="daily-reminder-help">{status.backgroundDelivery ? "手机自动上传待发记录并接收材料，通常每 15 分钟检查，也会在晨读、日报时间检查。取回内容并保存后才通知，可离线打开。" : "此安装版仅支持本地到点提醒。安装新版后可在后台接收内容和上传记录。"}</p>
+      <p className="daily-reminder-help">重启、升级后保留安排。系统省电、断网或强行停止可能延迟，重新打开后恢复。请允许后台运行；关闭通知不影响自动同步。</p>
       <button className="daily-reminder-refresh" type="button" disabled={busy} onClick={() => void run(getDailyReminderStatus)}>刷新权限状态</button>
-    </> : status ? <p className="daily-reminder-help">定时提醒需要支持此功能的 Android 安装版。浏览器和旧版 App 不会在后台发出这两次提醒。</p> : <p className="daily-reminder-help">正在读取提醒设置…</p>}
+    </> : status ? <p className="daily-reminder-help">后台自动送达需要新版 Android 安装版。浏览器在页面打开时自动同步；关闭页面后不保证继续运行。</p> : <p className="daily-reminder-help">正在读取提醒设置…</p>}
     {error && <div role="alert" className="daily-reminder-error">{error}<button type="button" disabled={busy} onClick={() => void run(getDailyReminderStatus)}>重试</button></div>}
   </section>;
 }

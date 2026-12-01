@@ -32,8 +32,11 @@ public final class NativeDailyRemindersPlugin extends Plugin {
         JSObject value = new JSObject();
         value.put("supported", true);
         value.put("timezone", DailyReminderTime.ZONE);
-        value.put("article", prefs.getBoolean("article", false));
-        value.put("report", prefs.getBoolean("report", false));
+        value.put("article", prefs.getBoolean("article", true));
+        value.put("report", prefs.getBoolean("report", true));
+        value.put("materials", prefs.getBoolean("materials", true));
+        value.put("updates", prefs.getBoolean("updates", true));
+        value.put("backgroundDelivery", true);
         value.put("notificationsAllowed", DailyReminderScheduler.notificationsAllowed(getContext()));
         value.put("permission", Build.VERSION.SDK_INT >= 33 ? getPermissionState("notifications").toString() : "granted");
         value.put("exactAllowed", DailyReminderScheduler.exactAllowed(getContext()));
@@ -53,7 +56,14 @@ public final class NativeDailyRemindersPlugin extends Plugin {
         if (!(article instanceof Boolean) || !(report instanceof Boolean)) {
             call.reject("请指定阅读和日报提醒开关。"); return;
         }
+        Object materials = call.getData().opt("materials"), updates = call.getData().opt("updates");
+        if ((materials != null && !(materials instanceof Boolean)) || (updates != null && !(updates instanceof Boolean))) { call.reject("通知开关无效。"); return; }
+        SharedPreferences.Editor editor = DailyReminderScheduler.preferences(getContext()).edit();
+        if (materials != null) editor.putBoolean("materials", (Boolean) materials);
+        if (updates != null) editor.putBoolean("updates", (Boolean) updates);
+        editor.commit();
         DailyReminderScheduler.configure(getContext(), (Boolean) article, (Boolean) report);
+        BackgroundSyncScheduler.request(getContext());
         call.resolve(status());
     }
 
@@ -64,6 +74,7 @@ public final class NativeDailyRemindersPlugin extends Plugin {
 
     @PermissionCallback private void notificationPermissionResult(PluginCall call) {
         DailyReminderScheduler.reconcile(getContext(), true);
+        BackgroundSyncScheduler.request(getContext());
         call.resolve(status());
     }
 
@@ -84,6 +95,6 @@ public final class NativeDailyRemindersPlugin extends Plugin {
 
     private void openSettings(PluginCall call, Intent intent) {
         try { getActivity().startActivity(intent); call.resolve(status()); }
-        catch (Exception unavailable) { call.reject("无法打开此系统设置，请在手机设置中找到飞阅的通知或闹钟权限。"); }
+        catch (Exception unavailable) { call.reject("无法打开此系统设置，请在手机设置中找到FLY view的通知或闹钟权限。"); }
     }
 }

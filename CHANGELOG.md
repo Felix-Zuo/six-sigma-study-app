@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.10.0-beta.0] - 2026-12-02
+
+- Reworked the launcher, reading home, material library, reader and settings under the FLY view identity.
+- Added automatic background delivery, queued uploads, offline opening and content-ready notifications on Android.
+
 ## [0.9.2-beta.0] - 2026-12-02
 
 - Added dated morning readings, afternoon reports and a personal learning plan to the home screen.

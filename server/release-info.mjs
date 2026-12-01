@@ -1,9 +1,9 @@
 export const releaseInfo = {
-  version: "0.9.2-beta",
-  versionCode: 902,
-  pathname: "releases/fly-view-0.9.2.apk",
+  version: "0.10.0-beta",
+  versionCode: 1000,
+  pathname: "releases/fly-view-0.10.0.apk",
   notes: [
-    "首页新增每日晨读、学习日报和四周学习计划。",
-    "连接个人空间可同步阅读与复习摘要；在「我的」开启北京时间 07:30 和 16:30 的学习提醒。"
+    "FLY view 启用全新图标、钴蓝色与纸面阅读设计。文章、口语练习和笔记各有清晰的阅读布局。",
+    "连接个人空间后自动接收新材料、补传离线学习记录。Android 在后台检查，并在内容准备好后通知。"
   ]
 };

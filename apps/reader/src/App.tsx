@@ -1,10 +1,16 @@
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { App as CapacitorApp } from "@capacitor/app";
-import { MessageCircle, Library } from "lucide-react";
-import { StudyHome, StudyChat, PersonalLibraryView, MemoryManager } from "./components/PersonalWorkspace";
+import { MessageCircle, Library, Search } from "lucide-react";
+import { WebPushSettings } from "./components/WebPushSettings";
+import { completePushHandoff } from "./lib/pushHandoff";
+import { getSavedConnection } from "./lib/appUpdates";
+import { StudyHome, StudyChat, PersonalLibraryView, MemoryManager, type LibraryBrowseState } from "./components/PersonalWorkspace";
+import { personalReadingParts, personalReadingLabel } from "./lib/personalReading";
+import "./components/ReaderExperience.css";
 import { DailyLearning, dailyLearningCancelOpenEvent, type DailyLearningRequest } from "./components/DailyLearning";
 import { parseDailyReminderLink } from "./lib/dailyReminders";
+import { parseBackgroundDeliveryLink } from "./lib/nativeBackgroundSync";
 import { CloudLibraryPanel } from "./components/CloudLibraryPanel";
 import { UpdateCenter } from "./components/UpdateCenter";
 import { DailyReminderSettings } from "./components/DailyReminderSettings";
@@ -12,6 +18,7 @@ import { LearningActivityPanel } from "./components/LearningActivityPanel";
 import { SERVICE_URL, startPersonalLibraryAutoSync } from "./lib/personalSync";
 import { captureLearningVocabulary, reportLearningActivityError, startReadingContactTracker, vocabularyStorageReadable } from "./lib/learningActivity";
 import { startLearningActivitySync } from "./lib/learningActivitySync";
+import { startDailyLearningAutoSync } from "./lib/dailyLearningSync";
 import { checkAppRelease } from "./lib/appUpdates";
 import { listPersonalMaterials, materialToBookManifest, materialToManual, personalLibraryChangedEvent, type PersonalMaterial } from "./lib/personalLibrary";
 import { findPhraseCardAtRange, findPhraseCardRanges, type PhraseCardRange } from "./lib/phraseCards";
@@ -365,8 +372,8 @@ type PageGroup = {
 
 const defaultBookId = "six-sigma-black-belt";
 const defaultBookTitle = "六西格玛黑带教材";
-const productVersionLabel = "Beta 0.9.2";
-const productVersionId = "0.9.2-beta";
+const productVersionLabel = "Beta 0.10.0";
+const productVersionId = "0.10.0-beta";
 const githubProfileUrl = "https://github.com/Felix-Zuo";
 const catalogPath = "content/catalog.json";
 const bundledQuestionBankPath = "content/private/question-bank.private.json";
@@ -375,16 +382,6 @@ const noticeAcceptedKey = "six-sigma-study:notice-accepted:v1";
 const activeBookKey = "six-sigma-study:active-book:v1";
 const readerPreferencesKey = "six-sigma-study:reader-preferences:v1";
 const textScaleOrder: TextScale[] = ["standard", "large", "xlarge"];
-const appViewKickers: Partial<Record<AppView, string>> = {
-  home: "学习空间",
-  library: "我的材料",
-  chat: "学习助教",
-  vocab: "词汇",
-  questions: "训练",
-  notes: "摘录",
-  favorites: "收藏",
-  settings: "设置"
-};
 
 const fallbackCatalog: CatalogData = {
   version: "0.2.0",
@@ -804,6 +801,8 @@ function handleWordTokenKeyDown(event: KeyboardEvent<HTMLSpanElement>, activate:
 function InlineReaderText({
   phraseRanges,
   text,
+  sourceText = text,
+  sourceOffset = 0,
   page,
   sectionId,
   blockId,
@@ -813,6 +812,8 @@ function InlineReaderText({
 }: {
   phraseRanges?: readonly PhraseCardRange[];
   text: string;
+  sourceText?: string;
+  sourceOffset?: number;
   page: number;
   sectionId: string;
   blockId?: string;
@@ -832,12 +833,12 @@ function InlineReaderText({
     if (!phraseRanges?.length) return marks;
     let index = 0;
     for (const token of tokens) {
-      while (index < phraseRanges.length && phraseRanges[index].end <= token.start) index++;
+      while (index < phraseRanges.length && phraseRanges[index].end <= token.start + sourceOffset) index++;
       const range = phraseRanges[index];
-      if (range && range.start <= token.start && token.end <= range.end) marks.set(token.start, range.text);
+      if (range && range.start <= token.start + sourceOffset && token.end + sourceOffset <= range.end) marks.set(token.start, range.text);
     }
     return marks;
-  }, [phraseRanges, tokens]);
+  }, [phraseRanges, tokens, sourceOffset]);
 
   if (language !== "en") {
     return <>{text}</>;
@@ -855,14 +856,14 @@ function InlineReaderText({
             role="button"
             tabIndex={keyboardEntry && index === firstWordIndex ? 0 : -1}
             aria-label={marked.has(token.start) ? `查看表达 ${marked.get(token.start)} 的用法` : `查询 ${token.text} 的释义`}
-            data-source-start={token.start}
-            data-source-end={token.end}
+            data-source-start={token.start + sourceOffset}
+            data-source-end={token.end + sourceOffset}
             onClick={(event) => {
               focusWordToken(event.currentTarget);
-              onLookup(token.text, page, sectionId, blockId, text, token.start, token.end);
+              onLookup(token.text, page, sectionId, blockId, sourceText, token.start + sourceOffset, token.end + sourceOffset);
             }}
             onKeyDown={(event) => handleWordTokenKeyDown(event, () =>
-              onLookup(token.text, page, sectionId, blockId, text, token.start, token.end)
+              onLookup(token.text, page, sectionId, blockId, sourceText, token.start + sourceOffset, token.end + sourceOffset)
             )}
           >
             {token.text}
@@ -934,6 +935,10 @@ export function App() {
   const dailyRequestSequence = useRef(0);
   const incomingAppUrl = useRef<(url: string) => void>(() => undefined);
   const [updateAvailable, setUpdateAvailable] = useState("");
+  const [browserNotice, setBrowserNotice] = useState("");
+  const [pushSetupMessage, setPushSetupMessage] = useState("");
+  const [settingsSection, setSettingsSection] = useState("");
+  const [searchLibrary, setSearchLibrary] = useState(false);
   const refreshPersonal = () => { void listPersonalMaterials().then(setPersonalMaterials).catch(error => setStorageWarning(error.message)).finally(() => setPersonalReady(true)); };
   useEffect(() => {
     refreshPersonal();
@@ -942,8 +947,19 @@ export function App() {
     const stopSync = startPersonalLibraryAutoSync(refreshPersonal);
     window.addEventListener(personalLibraryChangedEvent, refreshPersonal);
     window.addEventListener("fly-view-storage-error", onStorageError);
-    void checkAppRelease(SERVICE_URL).then(release => { if(release.versionCode > 902) setUpdateAvailable(release.version); }).catch(() => undefined);
+    void checkAppRelease(SERVICE_URL).then(release => { if(release.versionCode > 1000) setUpdateAvailable(release.version); }).catch(() => undefined);
     let disposed = false;
+    const landing = new URL(window.location.href);
+    const materialId = landing.searchParams.get("pushMaterial");
+    if (materialId && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,179}$/.test(materialId)) {
+      void getSavedConnection().then(connection => {
+        if (disposed) return;
+        landing.searchParams.delete("pushMaterial");
+        history.replaceState(history.state, "", landing.pathname + landing.search + landing.hash);
+        if (connection) incomingAppUrl.current("flyview://material?id=" + encodeURIComponent(materialId));
+        else setBrowserNotice(materialId);
+      }).catch(() => { if (!disposed) setBrowserNotice(materialId); });
+    }
     const listener = CapacitorApp.addListener("appUrlOpen", ({url}) => { if (!disposed) incomingAppUrl.current(url); }).catch(() => null);
     void CapacitorApp.getLaunchUrl().then(result => { if (!disposed && result?.url) incomingAppUrl.current(result.url); }).catch(() => undefined);
     return () => { disposed = true;stopSync();window.removeEventListener(personalLibraryChangedEvent,refreshPersonal);window.removeEventListener("fly-view-storage-error",onStorageError);void listener.then(handle=>handle?.remove()); };
@@ -953,6 +969,20 @@ export function App() {
   const [catalog, setCatalog] = useState<CatalogData | null>(null);
   const [activeBookId, setActiveBookId] = useState(() => loadInitialBookId(initialPositionRef.current.bookId));
   const [view, setView] = useState<AppView>(() => loadInitialView());
+  useEffect(() => {
+    if (view === "library" && searchLibrary) {
+      const field = document.querySelector<HTMLInputElement>('.fv-search input');
+      field?.focus({ preventScroll: true });
+      setSearchLibrary(false);
+    }
+    if (view !== "settings" || !settingsSection) return;
+    const target = document.getElementById(settingsSection);
+    if (!target) return;
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    target.scrollIntoView({ block: "start", behavior: "instant" });
+    (target.matches("h3,summary") ? target : target.querySelector<HTMLElement>("summary"))?.focus({ preventScroll: true });
+    setSettingsSection("");
+  }, [view, settingsSection, searchLibrary]);
   const [manual, setManual] = useState<ManualData | null>(null);
   const [manualLoading, setManualLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -1034,6 +1064,8 @@ export function App() {
   const [examFinishedResult, setExamFinishedResult] = useState<ExamResult | null>(null);
   const [isImmersive, setIsImmersive] = useState(false);
   const [readerMenuOpen, setReaderMenuOpen] = useState(false);
+  const [libraryBrowseState, setLibraryBrowseState] = useState<LibraryBrowseState>();
+  const readerOriginRef = useRef<{ view: AppView; scrollY: number; focusSelector?: string }>({ view: "library", scrollY: 0 });
   const [sheetHeightVh, setSheetHeightVh] = useState(52);
   const [currentPage, setCurrentPage] = useState(() => initialPositionRef.current.page ?? 1);
   const [activeBlockId, setActiveBlockId] = useState(initialPositionRef.current.blockId ?? "");
@@ -1465,7 +1497,6 @@ export function App() {
           100
       )
     : 0;
-  const bookProgress = manual ? Math.round((Math.max(1, currentPage) / Math.max(1, manual.pageCount)) * 100) : 0;
   const currentLessonIndex = lesson && manual ? manual.chapters.findIndex((chapter) => chapter.id === lesson.id) : -1;
   const nextLesson = manual && currentLessonIndex >= 0 ? manual.chapters[currentLessonIndex + 1] : undefined;
   const currentChapterCompleted = lesson ? isChapterCompleted(chapterProgressMap, currentBookId, lesson.id) : false;
@@ -1736,6 +1767,7 @@ export function App() {
   }, [savedTerms]);
 
   useEffect(() => startLearningActivitySync(), []);
+  useEffect(() => startDailyLearningAutoSync(), []);
 
   useEffect(() => {
     const observe = () => {
@@ -2168,6 +2200,8 @@ export function App() {
       return;
     }
 
+    if (view === "reader") { returnFromReader(); return; }
+
     if (view === "vocab" && flashReviewActive) {
       setFlashReviewActive(false);
       return;
@@ -2379,12 +2413,17 @@ export function App() {
     if (view !== "reader") {
       return;
     }
-    const frame = window.requestAnimationFrame(() => {
-      const activePage = chapterRailRef.current?.querySelector<HTMLElement>(".sectionPill.active");
-      activePage?.scrollIntoView({ block: "nearest", inline: "center", behavior: "auto" });
-    });
+    const frame = window.requestAnimationFrame(centerActivePageInRail);
     return () => window.cancelAnimationFrame(frame);
   }, [currentPage, lesson?.id, view]);
+
+  function centerActivePageInRail() {
+    const rail = chapterRailRef.current;
+    const current = rail?.querySelector<HTMLElement>(".sectionPill.active");
+    if (!rail || !current || !rail.clientWidth) return;
+    const offset = current.getBoundingClientRect().left - rail.getBoundingClientRect().left;
+    rail.scrollLeft += offset - (rail.clientWidth - current.offsetWidth) / 2;
+  }
 
   useEffect(() => {
     const sectionId = pendingScrollSectionRef.current;
@@ -2688,6 +2727,7 @@ export function App() {
   }
 
   function openBook(bookId: string, _source?: HTMLElement | null) {
+    rememberReaderOrigin(bookId);
     runSpatialTransition("navigation", () => {
       setActiveBookId(bookId);
       setView("reader");
@@ -2697,11 +2737,35 @@ export function App() {
     setReaderMenuOpen(false);
   }
 
+  function rememberReaderOrigin(bookId: string) {
+    if (view === "reader") return;
+    readerOriginRef.current = { view, scrollY: window.scrollY,
+      focusSelector: view === "library" ? `[data-open-book="${CSS.escape(bookId)}"]` : undefined };
+  }
+
+  function returnFromReader() {
+    const origin = readerOriginRef.current;
+    setReaderMenuOpen(false);
+    setImmersiveMode(false);
+    runSpatialTransition("navigation", () => setView(origin.view), {
+      prepareDestination: async () => {
+        for (let attempt = 0; attempt < 60; attempt++) {
+          if (document.querySelector(`[data-app-view="${origin.view}"]`)) break;
+          await nextTransitionTask(16);
+        }
+        await nextTransitionTask();
+        window.scrollTo({ top: origin.scrollY, left: 0, behavior: "instant" });
+        if (origin.focusSelector) document.querySelector<HTMLElement>(origin.focusSelector)?.focus({ preventScroll: true });
+      }
+    });
+  }
+
   function openDailyMaterial(material: PersonalMaterial) {
     if (material.deletedAt) return;
     // Install the exact loaded record before resolving a book; otherwise a cold
     // notification can briefly resolve the fallback textbook instead.
     flushSync(() => {
+      setDailyRequest(null);
       setPersonalMaterials(current => [material, ...current.filter(item => item.id !== material.id)]);
       setPersonalReady(true);
       setLanguage(material.textEn.trim() ? "en" : "zh");
@@ -2709,9 +2773,31 @@ export function App() {
     openBook(`personal-${material.id}`);
   }
 
+  function openUpdateCenter() {
+    setDailyRequest(null);
+    setSettingsSection("update-center-heading");
+    setView("settings");
+  }
   incomingAppUrl.current = (url) => {
+    const handoff = /^flyview:\/\/push-ready\?ticket=([A-Za-z0-9_-]{43})$/.exec(url);
+    if (handoff) {
+      setDailyRequest(null);
+      setView("settings");
+      setSettingsSection("web-push-heading");
+      setPushSetupMessage("正在确认浏览器订阅…");
+      void completePushHandoff(handoff[1]).then(setPushSetupMessage)
+        .catch(reason => setPushSetupMessage(reason instanceof Error ? reason.message : "请重新打开通知设置。"));
+      return;
+    }
+    if (url === "flyview://updates" || url === "flyview://updates/") {
+      transitionCleanupRef.current?.();
+      closeOverlay();
+      openUpdateCenter();
+      return;
+    }
     if (url.startsWith("flyview://connect")) { setDailyRequest(null); setPairingCode(url); setView("settings"); return; }
-    const target = parseDailyReminderLink(url);
+    const delivery = parseBackgroundDeliveryLink(url);
+    const target = delivery?.kind === "material" ? delivery : parseDailyReminderLink(url);
     if (!target) return;
     transitionCleanupRef.current?.();
     closeOverlay(); setReaderMenuOpen(false); setImmersiveMode(false);
@@ -2721,6 +2807,7 @@ export function App() {
   };
 
   function openSourceAnchor(anchor: SourceAnchor) {
+    rememberReaderOrigin(anchor.bookId);
     const targetBookLoaded = anchor.bookId === currentBookId && manual?.bookId === anchor.bookId;
     persistReaderPosition({
       bookId: anchor.bookId,
@@ -3522,9 +3609,9 @@ export function App() {
         {!options.hideHeader && (
           <header className="appPageHeader">
             <div>
-              <p className="eyebrow">Fly View · {appViewKickers[view] ?? "学习"}</p>
+              <span className="fly-wordmark-small" aria-label="FLY view"><img src="/icons/icon.svg" alt=""/>FLY view</span>
               <h1>{title}</h1>
-              <p>{subtitle}</p>
+              {subtitle && <p>{subtitle}</p>}
             </div>
           </header>
         )}
@@ -3886,8 +3973,8 @@ export function App() {
             <img src="/icons/icon.svg" alt="" />
           </div>
           <div className="splashCopy">
-            <p className="eyebrow">Fly View</p>
-            <h1>飞阅</h1>
+
+            <h1>FLY view</h1>
             <p className="splashLead">仅供学习与翻译研究，禁止商业使用。</p>
             <p className="splashLead" lang="en">For study and translation reference only. Non-commercial use.</p>
           </div>
@@ -3923,17 +4010,26 @@ export function App() {
     const recentPosition = loadReaderPosition();
     const recentBook = studyBooks.find(book => book.bookId === recentPosition.bookId) ?? activeBook;
     return studyShell("学习空间", "", <>
-      {updateAvailable && <button className="fv-status" onClick={() => navigateTo("settings")}>新版本 {updateAvailable} 已就绪，点击查看更新 →</button>}
+      <header className="fly-masthead">
+        <h1><img src="/icons/icon.svg" width="41" height="41" alt=""/><span>FLY <i>view</i></span></h1>
+        <button type="button" className="masthead-library" onClick={() => { setSearchLibrary(true); navigateTo("library"); }} aria-label="在材料库中查找"><Search size={21}/></button>
+      </header>
+      {browserNotice && <div className="fly-arrival" role="status">
+        <span>个人空间有一份新材料。</span>
+        <a href={"flyview://material?id=" + encodeURIComponent(browserNotice)}>用 FLY view 打开</a>
+        <button type="button" onClick={() => setBrowserNotice("")} aria-label="关闭材料通知">×</button>
+      </div>}
+      {updateAvailable && <button className="fv-status" onClick={openUpdateCenter}>新版本 {updateAvailable} 已就绪，点击查看更新 →</button>}
       <DailyLearning materials={personalMaterials} request={dailyRequest} onRequestHandled={requestId => setDailyRequest(current => current?.requestId === requestId ? null : current)} onOpen={openDailyMaterial} onSettings={() => navigateTo("settings")}/>
-      <StudyHome materials={personalMaterials} due={allDueTerms.length} completed={dailyStats.completed} goal={dailyStats.goal} streak={dailyStats.streak} bookTitle={recentBook?.title.zh ?? defaultBookTitle} onContinue={() => openBook(recentBook?.bookId ?? defaultBookId)} onNavigate={navigateTo}/>
+      <StudyHome due={allDueTerms.length} completed={dailyStats.completed} goal={dailyStats.goal} bookTitle={recentBook?.title.zh ?? defaultBookTitle} onContinue={() => openBook(recentBook?.bookId ?? defaultBookId)} onNavigate={navigateTo}/>
     </>, {hideHeader:true});
   }
   if (view === "library") {
-    return studyShell("材料库", "", <PersonalLibraryView materials={personalMaterials} onOpen={openBook} onChanged={refreshPersonal} onTerms={addMaterialTerms}>
-      <section className="fv-book-section"><div className="fv-section-heading"><h2>系统教材</h2><span>BOOKS & RESOURCES</span></div>{(catalog ?? fallbackCatalog).books.map(book => <button key={book.bookId} className="fv-book-row" onClick={() => openBook(book.bookId)}><BookOpen size={24}/><span><strong>{book.title.zh}</strong><small>{book.chapterCount} 章 · 中英双语阅读</small></span><ArrowRight size={18}/></button>)}</section>
+    return studyShell("材料库", "", <PersonalLibraryView materials={personalMaterials} onOpen={openBook} onChanged={refreshPersonal} onTerms={addMaterialTerms} browseState={libraryBrowseState} onBrowseStateChange={setLibraryBrowseState}>
+      <section className="fv-book-section"><div className="fv-section-heading"><h2>系统教材</h2><span>完整书目</span></div>{(catalog ?? fallbackCatalog).books.map(book => <button key={book.bookId} className="fv-book-row" data-open-book={book.bookId} onClick={() => openBook(book.bookId)}><BookOpen size={24}/><span><strong>{book.title.zh}</strong><small>{book.chapterCount} 章 · 中英双语阅读</small></span><ArrowRight size={18}/></button>)}</section>
     </PersonalLibraryView>);
   }
-  if (view === "chat") return studyShell("聊过的，也能学会。", "把好表达变成自己的学习材料。", <StudyChat materials={personalMaterials} onChanged={refreshPersonal} onOpen={openBook} onTerms={addMaterialTerms} onSettings={() => navigateTo("settings")}/>);
+  if (view === "chat") return studyShell("学习助教", "", <StudyChat materials={personalMaterials} onChanged={refreshPersonal} onOpen={openBook} onTerms={addMaterialTerms} onSettings={() => { setSettingsSection("assistant-settings"); navigateTo("settings"); }}/>);
 
   if (view === "vocab") {
     if (flashReviewActive) {
@@ -4108,7 +4204,7 @@ export function App() {
 
     return studyShell(
       "单词本",
-      "今日计划与语境词库",
+      "",
       <>
         <div className="vocabModeTabs" role="tablist" aria-label="单词页面">
           <button className={vocabPageMode === "plan" ? "active" : ""} onClick={() => setVocabPageMode("plan")}>学习</button>
@@ -4118,7 +4214,7 @@ export function App() {
           <>
             <section className="vocabPlanHero" aria-label="今日学习状态">
               <div>
-                <p className="eyebrow">Today</p>
+
                 <h2>{plannedFlashCount} 个待复习</h2>
                 <p>{dailyStats.checkedInToday ? "今日已完成" : `连续学习 ${dailyStats.streak} 天`}</p>
                 <label className="dailyGoalControl">
@@ -4774,13 +4870,17 @@ export function App() {
   if (view === "settings") {
     return studyShell(
       "我的",
-      "显示偏好、来源说明和本地学习数据管理。",
+      "",
       <>
         <CloudLibraryPanel onChanged={refreshPersonal} initialPairingCode={pairingCode}/>
         <DailyReminderSettings/>
-        <LearningActivityPanel/>
-        <UpdateCenter endpoint={SERVICE_URL} currentVersionCode={902} currentVersion="0.9.2-beta"/>
-        <MemoryManager/>
+        <WebPushSettings/>
+        {pushSetupMessage && <p className="fv-status" role="status">{pushSetupMessage}</p>}
+        <details className="fly-settings-disclosure">
+          <summary>学习记录同步</summary><LearningActivityPanel/>
+        </details>
+        <UpdateCenter endpoint={SERVICE_URL} currentVersionCode={1000} currentVersion="0.10.0-beta"/>
+
         <section className="settingsPanel">
           <h2>显示</h2>
           <div className="settingsRow">
@@ -4795,7 +4895,8 @@ export function App() {
             </div>
           </div>
         </section>
-        <section className="settingsPanel aiSettingsPanel">
+        <details className="fly-settings-disclosure" id="assistant-settings"><summary>助教与学习记忆</summary>
+          <MemoryManager/><section className="settingsPanel aiSettingsPanel">
           <div className="settingsTitleRow">
             <div>
               <h2>AI 学习助教</h2>
@@ -4833,8 +4934,10 @@ export function App() {
           </div>
           {aiSettingsMessage && <p className="settingsMessage" role="status">{aiSettingsMessage}</p>}
         </section>
+        </details>
+        <details className="fly-settings-disclosure"><summary>关于 FLY view 与本机数据</summary>
         <section className="settingsPanel">
-          <h2>关于飞阅</h2>
+          <h2>关于 FLY view</h2>
           <p>版本 {productVersionLabel}</p>
           <p>{activeBook?.licenseNotice.zh ?? fallbackCatalog.books[0].licenseNotice.zh}</p>
           <p lang="en">{activeBook?.licenseNotice.en ?? fallbackCatalog.books[0].licenseNotice.en}</p>
@@ -4854,7 +4957,7 @@ export function App() {
           >
             清除本地学习数据
           </button>
-        </section>
+        </section></details>
       </>
     );
   }
@@ -4882,7 +4985,7 @@ export function App() {
         data-text-scale={readerPreferences.textScale}
       >
         <section className="sectionBlock">
-          <h1>飞阅</h1>
+          <h1>FLY view</h1>
           <p className="readerText">正在加载教材...</p>
         </section>
       </main>
@@ -5638,8 +5741,8 @@ export function App() {
       if (navigator.canShare?.({ files: [file] }) && navigator.share) {
         await navigator.share({
           files: [file],
-          title: "飞阅词库",
-          text: "Fly View vocabulary export"
+          title: "FLY view 词库",
+          text: "FLY view vocabulary export"
         });
         setVocabExportMessage("已打开分享/保存菜单。");
         return;
@@ -5663,11 +5766,13 @@ export function App() {
     }
   }
 
-  function renderText(text: string, page: number, sectionId: string, blockId?: string, keyboardEntry = false) {
+  function renderText(text: string, page: number, sectionId: string, blockId?: string, keyboardEntry = false, sourceText = text, sourceOffset = 0) {
     return (
       <InlineReaderText
         text={text}
-        phraseRanges={personalBook?.textEn === text ? phraseRanges : undefined}
+        phraseRanges={personalBook?.textEn === sourceText ? phraseRanges : undefined}
+        sourceText={sourceText}
+        sourceOffset={sourceOffset}
         page={page}
         sectionId={sectionId}
         blockId={blockId}
@@ -5715,6 +5820,16 @@ export function App() {
       savedNotes.some((note) => note.bookId === currentBookId && note.blockId === block.id) ? "hasNoteMarker" : "",
       savedFavorites.some((favorite) => favorite.bookId === currentBookId && favorite.blockId === block.id) ? "hasFavoriteMarker" : ""
     ].filter(Boolean).join(" ");
+    if (personalBook && block.kind === "paragraph" && block.text) {
+      return <div key={block.id} className={`personalReadingBody ${blockClassName}`} data-block-id={block.id} data-page={blockPage}>
+        {personalReadingParts(block.text, personalBook.title).map((part, index) => {
+          const content = renderText(part.text, blockPage, section.id, block.id, block.id === keyboardLookupBlockId && index === 0, block.text, part.start);
+          return part.kind === "heading"
+            ? <h2 key={part.start} className="personalReadingPart">{content}</h2>
+            : <p key={part.start} className={`personalReadingPart${part.kind === "question" ? " personalReadingQuestion" : part.kind === "list" ? " personalReadingList" : ""}`}>{content}</p>;
+        })}
+      </div>;
+    }
     if (block.kind === "image") {
       const imageSrc = block.src ? `content/${block.src}` : "";
       const imageAlt = block.alt || `${currentLesson.title.en} page ${blockPage} figure`;
@@ -5805,6 +5920,7 @@ export function App() {
     );
   }
 
+  const readerBackLabel = ({ home: "学习首页", library: "材料库", chat: "学习对话", vocab: "词本", notes: "笔记", favorites: "阅读收藏", questions: "题库", settings: "我的" } as Partial<Record<AppView, string>>)[readerOriginRef.current.view] ?? "材料库";
   return (
     <main
       className={[
@@ -5817,42 +5933,40 @@ export function App() {
       ].filter(Boolean).join(" ")}
       data-app-view="reader"
       data-book-id={currentBookId}
+      data-material-kind={personalBook?.kind ?? "textbook"}
       data-theme={readerPreferences.theme}
       data-text-scale={readerPreferences.textScale}
     >
       <div className="readerChrome">
         <header className="topBar">
-          <div>
-            <p className="eyebrow">
-              Page {currentPage} / {currentManual.pageCount} · Ch. {currentLesson.chapter} · {bookProgress}%
-            </p>
-            <h1>{currentLesson.title[language]}</h1>
-          </div>
+          <div className="readerToolbar">
+          <button className="readerBack" data-reader-back aria-label={`返回${readerBackLabel}`} onClick={returnFromReader}><ArrowLeft size={19}/><span>{readerBackLabel}</span></button>
           <div className="headerActions">
-            <button className="readerControlButton" onClick={(event) => navigateTo("library", event.currentTarget)} aria-label="返回书库"><ArrowLeft size={19}/></button>
-            <button className="tocButton" onClick={openToc} aria-label="打开目录">
+            {!personalBook && <button className="tocButton" onClick={openToc} aria-label="打开目录">
               目录
-            </button>
-            <button
+            </button>}
+            {(!personalBook || (personalBook.textEn.trim() && personalBook.textZh.trim())) && <button
               className="modeButton"
               onClick={switchReadingLanguage}
               aria-label="切换阅读语言"
             >
-              {language === "en" ? "中文" : "EN"}
-            </button>
+              {language === "en" ? "看译文" : "看英文"}
+            </button>}
             <button
               className="readerControlButton"
               onClick={() => setReaderMenuOpen((open) => !open)}
               aria-label="打开阅读工具"
+              aria-expanded={readerMenuOpen}
+              aria-controls="reader-tools"
             >
               更多
             </button>
             {readerMenuOpen && (
-              <div className="readerMenu" role="group" aria-label="阅读工具">
+              <div id="reader-tools" className="readerMenu" role="group" aria-label="阅读工具">
                 <button onClick={toggleCurrentFavorite} aria-label="收藏当前内容">{currentFavoriteId()?"取消收藏":"收藏当前位置"}</button>
                 <button onClick={()=>{setReaderMenuOpen(false);setImmersiveMode(true);}} aria-label="进入沉浸阅读">沉浸阅读</button>
-                <button onClick={() => updateTextScale(-1)} disabled={textScaleIndex === 0}>A-</button>
-                <button onClick={() => updateTextScale(1)} disabled={textScaleIndex === textScaleOrder.length - 1}>A+</button>
+                <button aria-label="缩小正文字号" onClick={() => updateTextScale(-1)} disabled={textScaleIndex === 0}>A− 缩小</button>
+                <button aria-label="放大正文字号" onClick={() => updateTextScale(1)} disabled={textScaleIndex === textScaleOrder.length - 1}>A+ 放大</button>
                 <button onClick={toggleTheme}>{readerPreferences.theme === "dark" ? "亮色" : "深色"}</button>
                 <button onClick={() => {
                   setStudyBookFilter(currentBookId);
@@ -5869,8 +5983,10 @@ export function App() {
               </div>
             )}
           </div>
+          </div>
         </header>
 
+        {!personalBook && <details className="readerProgressDetails" onToggle={event => { if (event.currentTarget.open) requestAnimationFrame(centerActivePageInRail); }}><summary>第 {currentLesson.chapter} 章 · 第 {currentPage} 页 <span>页码与进度</span></summary>
         <div className="progressSummary" aria-label="阅读进度">
           <div>
             <strong>p. {currentPage}</strong>
@@ -5893,6 +6009,7 @@ export function App() {
             </button>
           ))}
         </nav>
+        </details>}
       </div>
 
       {isImmersive && (
@@ -5901,7 +6018,14 @@ export function App() {
         </button>
       )}
 
-      <section ref={readerRef} className="readerPanel" aria-label="教材阅读器">
+      <section ref={readerRef} className="readerPanel" aria-label={personalBook ? personalBook.kind === "memo" ? "备忘录阅读器" : "文章阅读器" : "教材阅读器"}>
+        <header className="readerDocumentHeader">
+          <p className="readerDocumentType">{personalBook ? personalReadingLabel(personalBook.kind) : `第 ${currentLesson.chapter} 章 · 教材阅读`}</p>
+          <h1 lang={/[\u3400-\u9fff]/.test(currentLesson.title[language]) ? "zh" : "en"}>{currentLesson.title[language]}</h1>
+          <p className="readerDocumentMeta">{personalBook
+            ? personalBook.kind === "memo" ? "按小节阅读，随时回看。" : `${language === "en" ? "英文原文" : "中文参考"}${personalBook.terms.length ? ` · ${personalBook.terms.length} 个重点表达` : ""}`
+            : currentBookTitleZh}</p>
+        </header>
         {currentLesson.sections.map((section) => (
           <article
             key={section.id}
@@ -5909,16 +6033,20 @@ export function App() {
             data-chapter-id={currentLesson.id}
             className={`sectionBlock level${section.level}`}
           >
-            <div className="sectionMeta">p. {section.page}</div>
-            <h2 className="sectionTitle">{section.title[language]}</h2>
+            {!personalBook && <div className="sectionMeta">p. {section.page}</div>}
+            {!personalBook && section.title[language] !== currentLesson.title[language] && <h2 className="sectionTitle">{section.title[language]}</h2>}
             {language === "en" && phraseRanges.length > 0 &&
               <p className="fv-phrase-hint">点带下划线的表达，查看原句里的意思和日常用法。</p>}
-            <div className={language === "zh" ? "sectionBody zhText" : "sectionBody"}>
+            <div lang={language} className={language === "zh" ? "sectionBody zhText" : "sectionBody"}>
               {blocksForLanguage(section).map((block) => renderBlock(block, section))}
             </div>
           </article>
         ))}
-        <footer className="chapterCompletion" data-chapter-completed={currentChapterCompleted ? "true" : "false"}>
+        {personalBook ? <footer className="personalReaderEnd">
+          <p>{personalBook.kind === "memo" ? "已到这份备忘录末尾" : "已到文章末尾"}</p>
+          {personalBook.kind === "article" && <button aria-pressed={currentChapterCompleted} onClick={toggleCurrentChapterCompleted}>{currentChapterCompleted ? "已标记读完 · 撤销" : "标记已读完"}</button>}
+          <button onClick={returnFromReader}>返回{readerBackLabel} <ArrowRight size={15}/></button>
+        </footer> : <footer className="chapterCompletion" data-chapter-completed={currentChapterCompleted ? "true" : "false"}>
           <div>
             <p className="eyebrow">Chapter {currentLesson.chapter} complete</p>
             <h2>{currentChapterCompleted ? "本章已读完" : "完成本章"}</h2>
@@ -5933,15 +6061,15 @@ export function App() {
               <BookmarkCheck size={19} />
               {currentChapterCompleted ? "取消已读" : "标记已读完"}
             </button>
-            <button className="nextChapterButton" onClick={continueAfterChapter}>
+            <button className="nextChapterButton" onClick={nextLesson ? continueAfterChapter : returnFromReader}>
               <span>
                 <small>{nextLesson ? `第 ${nextLesson.chapter} 章` : "学习进度"}</small>
-                <strong>{nextLesson ? nextLesson.title[language] : "返回书库"}</strong>
+                <strong>{nextLesson ? nextLesson.title[language] : `返回${readerBackLabel}`}</strong>
               </span>
               <ArrowRight size={22} />
             </button>
           </div>
-        </footer>
+        </footer>}
       </section>
 
       <p className="readerWatermark">Felix-Zuo · non-commercial study edition</p>

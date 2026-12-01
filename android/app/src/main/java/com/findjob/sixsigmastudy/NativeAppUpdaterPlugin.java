@@ -10,9 +10,6 @@ import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
-import android.util.Base64;
 import androidx.core.content.FileProvider;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
@@ -31,7 +28,6 @@ import java.io.OutputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.KeyStore;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
@@ -41,10 +37,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.HttpsURLConnection;
-import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.GCMParameterSpec;
 import org.json.JSONObject;
 
 /** Sideload updates are verified here, then handed to Android's user-confirmed installer. */
@@ -58,9 +50,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
     private final Set<String> trustedOrigins = new HashSet<>();
     private volatile HttpsURLConnection activeDownload;
     private volatile VerifiedDownload verified;
-    private final Object connectionLock = new Object();
-    private static final String CONNECTION_ALIAS = "fly_view_connection_v1";
-    private static final String CONNECTION_PREFS = "fly_view_connection";
+    private final Object connectionLock = NativeConnectionStore.LOCK;
 
     private static final class VerifiedDownload {
         final File file;
@@ -147,7 +137,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
         int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
         PackageInfo candidate = getContext().getPackageManager().getPackageArchiveInfo(file.getAbsolutePath(), flags);
         PackageInfo installed = installedPackage();
-        if (candidate == null || !getContext().getPackageName().equals(candidate.packageName)) throw new IOException("安装包不是飞阅应用，已停止更新。");
+        if (candidate == null || !getContext().getPackageName().equals(candidate.packageName)) throw new IOException("安装包不是FLY view应用，已停止更新。");
         if (versionCode(candidate) != expectedVersion || expectedVersion <= versionCode(installed)) throw new IOException("安装包版本与更新信息不符，或不是更新版本。");
         if (!Arrays.equals(certificateHashes(installed), certificateHashes(candidate))) throw new IOException("安装包签名与当前应用不一致，已停止更新。");
     }
@@ -181,28 +171,8 @@ public class NativeAppUpdaterPlugin extends Plugin {
         } catch (Exception error) { call.reject("无法读取当前应用版本。"); }
     }
 
-    private SecretKey connectionKey() throws Exception {
-        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
-        store.load(null);
-        if (!store.containsAlias(CONNECTION_ALIAS)) {
-            KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-            generator.init(new KeyGenParameterSpec.Builder(CONNECTION_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
-            generator.generateKey();
-        }
-        return (SecretKey) store.getKey(CONNECTION_ALIAS, null);
-    }
-
     private JSONObject readConnection() throws Exception {
-        synchronized (connectionLock) {
-            String stored = getContext().getSharedPreferences(CONNECTION_PREFS, Context.MODE_PRIVATE).getString("connection", null);
-            if (stored == null) return null;
-            JSONObject encrypted = new JSONObject(stored);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, connectionKey(), new GCMParameterSpec(128, Base64.decode(encrypted.getString("iv"), Base64.NO_WRAP)));
-            byte[] plaintext = cipher.doFinal(Base64.decode(encrypted.getString("ciphertext"), Base64.NO_WRAP));
-            return new JSONObject(new String(plaintext, StandardCharsets.UTF_8));
-        }
+        return NativeConnectionStore.read(getContext());
     }
 
     private String authorizationFor(URL target, boolean required) throws Exception {
@@ -225,14 +195,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
                     URL url = trustedUrl(endpoint);
                     if (url.getQuery() != null || token.length() < 16 || token.length() > 4096 || token.matches("(?s).*\\s.*")) throw new IOException("连接信息无效，请重新配对。");
                     JSONObject plain = new JSONObject(); plain.put("endpoint", endpoint); plain.put("token", token);
-                    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                    cipher.init(Cipher.ENCRYPT_MODE, connectionKey());
-                    byte[] ciphertext = cipher.doFinal(plain.toString().getBytes(StandardCharsets.UTF_8));
-                    JSONObject encrypted = new JSONObject();
-                    encrypted.put("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP));
-                    encrypted.put("ciphertext", Base64.encodeToString(ciphertext, Base64.NO_WRAP));
-                    boolean stored = getContext().getSharedPreferences(CONNECTION_PREFS, Context.MODE_PRIVATE).edit().putString("connection", encrypted.toString()).commit();
-                    if (!stored) throw new IOException("无法保存连接信息，请重试。");
+                    NativeConnectionStore.save(getContext(), plain);
                     call.resolve();
                 } catch (Exception error) { call.reject("连接信息未保存，请检查服务地址或重新配对。"); }
             }
@@ -258,9 +221,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
         executor.execute(() -> {
             synchronized (connectionLock) {
                 try {
-                    if (!getContext().getSharedPreferences(CONNECTION_PREFS, Context.MODE_PRIVATE).edit().remove("connection").commit()) throw new IOException();
-                    KeyStore store = KeyStore.getInstance("AndroidKeyStore"); store.load(null);
-                    if (store.containsAlias(CONNECTION_ALIAS)) store.deleteEntry(CONNECTION_ALIAS);
+                    NativeConnectionStore.clear(getContext());
                     call.resolve();
                 } catch (Exception error) { call.reject("无法清除连接信息，请重试。"); }
             }
@@ -464,7 +425,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
                             Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", candidate.file);
                             Intent installer = new Intent(Intent.ACTION_VIEW);
                             installer.setDataAndType(uri, "application/vnd.android.package-archive");
-                            installer.setClipData(ClipData.newRawUri("Fly View update", uri));
+                            installer.setClipData(ClipData.newRawUri("FLY view update", uri));
                             installer.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                             getActivity().startActivity(installer);
                             result.put("status", "installer-opened");

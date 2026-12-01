@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import ece from 'http_ece';
 import { createPushHandler } from '../server/push-handler.mjs';
 import { createMaterialsHandler } from '../server/materials-handler.mjs';
-import { createPushTicket, registerPush, revokePush, notifyMaterialCommitted, validatePushSubscription, pushStatus } from '../server/web-push.mjs';
+import { createPushTicket, registerPush, revokePush, notifyMaterialCommitted, validatePushSubscription, pushStatus, completePushSetup, updateNativePushPolicy, testPushSubscription } from '../server/web-push.mjs';
 
 export function memoryStore() {
   const records = new Map(); let seq = 0;
@@ -73,6 +73,24 @@ if (process.argv[1]?.endsWith('qa-web-push.mjs')) {
   const freshTicket=await createPushTicket(store,clock);const freshReceipt=await registerPush(store,{ticket:new URLSearchParams(new URL(freshTicket.setupUrl).hash.slice(1)).get('ticket'),subscription:other.subscription},clock);
   await assert.rejects(()=>revokePush(store,{...freshReceipt,revokeToken:randomBytes(32).toString('base64url')}));await revokePush(store,freshReceipt);await revokePush(store,freshReceipt);assert.equal((await pushStatus(store)).activeSubscriptions,0);
   checks.push('scoped revocation cannot read materials and is safely repeatable');
+  const androidTicket=await createPushTicket(store,clock,'android');
+  const androidReceipt=await registerPush(store,{ticket:new URLSearchParams(new URL(androidTicket.setupUrl).hash.slice(1)).get('ticket'),subscription:rec.subscription},clock);
+  const completion=new URL(androidReceipt.completionUrl).searchParams.get('ticket');
+  const policy={article:true,report:true,notificationsAllowed:true};
+  assert.equal((await handler(request({action:'complete',ticket:completion,nativeDaily:policy}))).status,401);
+  assert.deepEqual(await completePushSetup(store,{ticket:completion,nativeDaily:policy},clock),{browserRegistered:true,subscriptionId:androidReceipt.id});
+  const daily={...material,id:'daily-reading-2026-12-02'};
+  let delegatedSends=0;const delegatedFetch=async()=>{delegatedSends++;return new Response(null,{status:201});};
+  await notifyMaterialCommitted(daily,{storeFactory,env,now:clock,fetchImpl:delegatedFetch});assert.equal(delegatedSends,0);
+  await updateNativePushPolicy(store,androidReceipt.id,{...policy,notificationsAllowed:false},clock);
+  await notifyMaterialCommitted(daily,{storeFactory,env,now:clock,fetchImpl:delegatedFetch});assert.equal(delegatedSends,1);
+  await updateNativePushPolicy(store,androidReceipt.id,policy,clock);
+  await notifyMaterialCommitted({...daily,id:'daily-reading-2026-12-01'},{storeFactory,env,now:clock+31*60000,fetchImpl:delegatedFetch});assert.equal(delegatedSends,2);
+  let testDecoded;
+  await testPushSubscription(store,androidReceipt,{now:clock,fetchImpl:async(_url,options)=>{testDecoded=JSON.parse(ece.decrypt(options.body,{version:'aes128gcm',privateKey:rec.privateKey,authSecret:rec.authSecret}));return new Response(null,{status:201});}});
+  assert.deepEqual(testDecoded,{v:1,kind:'test'});
+  await assert.rejects(()=>testPushSubscription(store,androidReceipt,{now:clock+1000}),error=>error.status===429);
+  checks.push('verified native handoff delegates only fresh permitted daily alerts; denied/stale state falls back; test sends target only their own browser');
   let committed;
   const materials=createMaterialsHandler({storeFactory,env,notify:async material=>{committed=material;throw Error('synthetic provider failure');}});
   const full={...material,title:'Public synthetic fixture',category:'general',kind:'article',terms:[],summary:'',createdAt:new Date(clock).toISOString(),updatedAt:new Date(clock).toISOString(),source:'desktop'};

@@ -41,6 +41,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="flyview" android:host="daily" />
+                <data android:scheme="flyview" android:host="material" />
+                <data android:scheme="flyview" android:host="updates" />
+                <data android:scheme="flyview" android:host="push-ready" />
             </intent-filter>
 
         </activity>
@@ -54,6 +57,8 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <service android:name=".BackgroundSyncJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -69,6 +74,7 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />

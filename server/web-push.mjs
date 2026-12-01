@@ -92,14 +92,15 @@ export async function registerPush(store, input, now = Date.now()) {
   });
   const completionTicket = createHmac('sha256', keys.privateKey).update(`complete:${input.ticket}:${id}`).digest('base64url');
   await store.createJson(ROOT + `completions/${hash(completionTicket)}.json`, { subscriptionId: id, expiresAt: now + 10 * 60_000 });
-  return { id, revokeToken, subscribed: true, completionUrl: `flyview://push-ready?ticket=${completionTicket}` };
+  return { id, revokeToken, subscribed: true, ...(source === 'android' ? {completionUrl: `flyview://push-ready?ticket=${completionTicket}`} : {}) };
 }
 
 function nativeDailyPolicy(value, now) {
-  if (!value || typeof value.article !== 'boolean' || typeof value.report !== 'boolean' || Object.keys(value).some(key => !['article','report'].includes(key))) throw fail('本机提醒状态无效。');
+  if (!value || typeof value.article !== 'boolean' || typeof value.report !== 'boolean' || typeof value.notificationsAllowed !== 'boolean'
+    || Object.keys(value).some(key => !['article','report','notificationsAllowed'].includes(key))) throw fail('本机提醒状态无效。');
   // These booleans must include native notification permission. Old snapshots
   // expire so revoking OS permission cannot permanently suppress Web Push.
-  return { article: value.article, report: value.report, observedAt: now };
+  return { article: value.notificationsAllowed && value.article, report: value.notificationsAllowed && value.report, notificationsAllowed: value.notificationsAllowed, observedAt: now };
 }
 export async function updateNativePushPolicy(store, subscriptionId, policy, now = Date.now()) {
   if (!/^[a-f0-9]{64}$/.test(subscriptionId ?? '')) throw fail();
@@ -116,7 +117,7 @@ export async function completePushSetup(store, input, now = Date.now()) {
   if (!ticket || ticket.value.expiresAt <= now) throw new ApiError(410, 'push_completion_expired', '完成链接已过期，请重新确认浏览器通知。');
   const id = ticket.value.subscriptionId, record = (await registry(store)).value.subscriptions[id];
   if (!record || (record.subscription.expirationTime && record.subscription.expirationTime <= now)) throw new ApiError(410, 'push_registration_missing', '浏览器通知登记已失效，请重新开启。');
-  if (record.source === 'android') return updateNativePushPolicy(store, id, input.nativeDaily ?? {article:false,report:false}, now);
+  if (record.source === 'android') return updateNativePushPolicy(store, id, input.nativeDaily ?? {article:false,report:false,notificationsAllowed:false}, now);
   return { browserRegistered: true, subscriptionId: id };
 }
 

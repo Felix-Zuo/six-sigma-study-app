@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NativeDeepSeekAssistantPlugin.class);
         registerPlugin(NativeAppUpdaterPlugin.class);
         registerPlugin(NativeDailyRemindersPlugin.class);
+        registerPlugin(NativeBackgroundSyncPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

@@ -67,7 +67,7 @@ async function boundedJson(response, maxBytes) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-function requestBody(brief) {
+export function requestBody(brief) {
   return {
     model: CLOUD_READING_MODEL, stream: false, max_tokens: 1500, temperature: .75,
     reasoning: { effort: 'none' },
@@ -88,7 +88,9 @@ function validatedDraft(data, date, timestamp) {
   if (!data || data.model !== CLOUD_READING_MODEL || !Array.isArray(data.choices) || data.choices.length !== 1
     || data.choices[0].finish_reason !== 'stop' || typeof data.choices[0].message?.content !== 'string') throw new Error('Invalid completion');
   const content = data.choices[0].message.content.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/, '$1');
-  const draft = JSON.parse(content);
+  return validateReadingDraft(JSON.parse(content),date,timestamp);
+}
+export function validateReadingDraft(draft,date,timestamp) {
   if (!draft || typeof draft !== 'object' || Array.isArray(draft) || Object.keys(draft).sort().join(',') !== 'article,questions,title'
     || typeof draft.article !== 'string' || wordCount(draft.article) < 270 || wordCount(draft.article) > 350
     || draft.article.trim().split(/\n\s*\n/).length < 3 || draft.article.trim().split(/\n\s*\n/).length > 6

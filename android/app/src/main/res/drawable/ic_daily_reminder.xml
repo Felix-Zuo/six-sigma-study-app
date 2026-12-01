@@ -1,3 +1,1 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M4,3h7c1,0 1.5,0.4 2,1c0.5,-0.6 1,-1 2,-1h5v16h-5c-1,0 -1.5,0.4 -2,1c-0.5,-0.6 -1,-1 -2,-1H4zM6,5v12h5c0.4,0 0.7,0.1 1,0.2V6c-0.2,-0.7 -0.5,-1 -1,-1zM14,6v11.2c0.3,-0.1 0.6,-0.2 1,-0.2h3V5h-3c-0.5,0 -0.8,0.3 -1,1z"/>
-</vector>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="68" android:viewportHeight="68"><group android:scaleX="0.9" android:scaleY="0.9" android:translateX="-14" android:translateY="-11"><path android:fillColor="#FFFEFC" android:pathData="M25 75V49C25 38 32 32 44 30L81 25L68 43L45 46C38 47 36 50 33 57ZM25 75L37 56C40 52 44 51 50 50L67 49L58 62L44 63Z"/></group></vector>
