@@ -310,10 +310,10 @@ export async function runDryPreparation({ generate = generateLocalDraft, directo
 async function main() {
   if (process.env.GITHUB_ACTIONS !== 'true' || process.env.GITHUB_REPOSITORY !== 'Felix-Zuo/six-sigma-study-app'
     || !['refs/heads/main', 'refs/heads/feat/fly-view-personal-learning-090'].includes(process.env.GITHUB_REF)
-    || !['schedule', 'push', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)) throw new Error('untrusted_workflow_context');
-  const date = process.env.FLY_READING_DATE || shanghaiDate(new Date(Date.now() + (process.env.GITHUB_EVENT_NAME === 'push' ? 86_400_000 : 0))); validateDate(date);
+    || !['schedule', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)) throw new Error('untrusted_workflow_context');
+  const date = process.env.FLY_READING_DATE || shanghaiDate(); validateDate(date);
   const dryRun = process.env.FLY_READING_DRY_RUN === 'true';
-  if (dryRun && !['push', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)) throw new Error('untrusted_workflow_context');
+  if (dryRun && process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch') throw new Error('untrusted_workflow_context');
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'fly-reading-'));
   try {
     const options = { date, directory, progress: (stage, diagnostics) => console.log(JSON.stringify({ stage, ...diagnostics })) };

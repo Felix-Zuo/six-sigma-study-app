@@ -1,4 +1,5 @@
 name: Prepare daily English reading
+run-name: ${{ inputs.dry_run && '开发试稿（不投递）' || '准备每日晨读' }}
 
 on:
   schedule:
@@ -15,10 +16,6 @@ on:
         required: false
         default: false
         type: boolean
-  push:
-    # Release-branch pushes run isolated quality checks; only schedule/manual mode can publish.
-    branches: [feat/fly-view-personal-learning-090]
-    paths: [.github/workflows/fly-reading.yml]
 
 permissions:
   contents: read
@@ -39,7 +36,7 @@ jobs:
     timeout-minutes: 25
     env:
       FLY_READING_DATE: ${{ inputs.date || '' }}
-      FLY_READING_DRY_RUN: ${{ github.event_name == 'push' || inputs.dry_run == true }}
+      FLY_READING_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
     steps:
       - name: Check out only the runner source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -53,6 +50,6 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Check public writing on push or prepare a missing scheduled reading
+      - name: Run the requested lesson preparation
         run: node scripts/fly-reading-workflow.mjs
       # No generated text, prompt, token, model, cache, or artifact upload step.
