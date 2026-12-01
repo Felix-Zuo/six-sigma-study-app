@@ -3,14 +3,21 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { runPreparation, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, localInferenceBody, normalizeLocalDraft, generateValidatedDraft, readLocalCompletion, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
+import { runPreparation, runDryPreparation, qualitySummary, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, localInferenceBody, normalizeLocalDraft, generateValidatedDraft, readLocalCompletion, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
 import { downloadVerified, childEnvironment } from './fly-reading-runtime.mjs';
 
 const checks = [], test = async (name, run) => { await run(); checks.push(name); };
-const paragraph = Array(10).fill('A thoughtful reader considers clear examples before forming an opinion.').join(' ');
-const draft = { title: 'An Isolated Test', article: [paragraph, paragraph, paragraph].join('\n\n'), questions: [
-  'What does the reader consider before forming an opinion?', 'Can you describe a time when an example helped you understand?', 'Do you think careful reading changes opinions, and why?',
+const fixtureParagraphs = [
+  'On Saturday morning, two neighbors carried wooden boxes into the shared garden behind their building. At the time, neither realized that they had agreed to different plans. One expected to plant vegetables along the fence; the other had bought flowers for the sunny corner. When the first box landed beside the gate, the narrow path disappeared beneath a cheerful mixture of tools, seed packets, and newspaper. A delivery cyclist stopped outside, uncertain whether anyone could let him through.',
+  '"Could we clear the entrance before we choose the plants?" one neighbor asked. The question interrupted an argument that had barely begun. Together they moved the boxes onto an empty bench and compared their sketches. It turned out that an old photograph in their message group had caused the confusion. Each person had treated a different corner as the starting point, although both wanted to leave enough space for everybody to reach the bicycle rack comfortably.',
+  'After a while, they found a practical compromise. The vegetables would grow in deep containers near the fence, while smaller flowers could sit beside the bench. They measured the remaining path with a piece of string and asked the cyclist to wheel his bicycle through. He managed it easily, then pointed out a loose paving stone that neither neighbor had noticed. Before opening any seed packets, they marked the uneven spot with an upturned bucket.',
+  'Looking back, the neighbors laughed about how confidently they had arrived with incompatible plans. Their solution required neither an elaborate meeting nor a completely new design. A short conversation, two rough sketches, and a quick physical test had revealed the actual problem. Later that afternoon, another resident offered spare pots, and someone brought cold water downstairs. The garden still looked unfinished, but the entrance was clear and the next task was written on a card above the bench.',
+];
+const paragraph = fixtureParagraphs[0];
+const draft = { title: 'An Isolated Test', article: fixtureParagraphs.join('\n\n'), questions: [
+  'Why did the neighbors initially disagree about the garden layout?', 'Can you describe a time when a misunderstanding changed your plans?', 'Do you think a quick practical test can settle a disagreement, and why?',
 ] };
+const localCandidate = { title: draft.title, paragraphs: fixtureParagraphs, comprehensionQuestion: draft.questions[0], experienceQuestion: draft.questions[1], opinionQuestion: draft.questions[2] };
 const prepare = { status: 'prepare', messages: [{ role: 'system', content: 'Public English learning exercise only.' }, { role: 'user', content: 'A fictional everyday story.' }] };
 const date = '2026-12-03';
 
@@ -25,12 +32,12 @@ await test('ready and deleted skip generation and saving entirely', async () => 
     assert.equal(calls, 1); assert.equal(result.inferred, false); assert.equal(result.status, status);
   }
 });
-await test('one inference, strict validated draft and exact date are sent once', async () => {
+await test('one generation phase, validated draft and exact date are sent once', async () => {
   let generated = 0; const writes = [];
   const result = await runPreparation({ date, request: async (day, body) => { assert.equal(day, date); if (!body) return prepare; writes.push(body); return { status: 'ready', created: true }; },
     generate: async messages => { generated++; assert.deepEqual(messages, prepare.messages); return draft; } });
   assert.equal(generated, 1); assert.deepEqual(writes, [draft]); assert.equal(result.status, 'ready');
-  assert.equal(result.words, 300); assert.equal(result.questions, 3); assert.equal(result.paragraphs, 3);
+  assert.ok(result.words >= 270 && result.words <= 350); assert.equal(result.questions, 3); assert.equal(result.paragraphs, 4);
   assert.ok(!JSON.stringify(result).includes(paragraph)); assert.match(result.sha256, /^[a-f0-9]{64}$/);
 });
 await test('invalid public briefs and invalid drafts never reach saving', async () => {
@@ -89,17 +96,16 @@ await test('failure logs include only allowlisted categories and bounded numeric
 });
 await test('local generation constrains four developed paragraphs and converts only validated content', async () => {
   const body = localInferenceBody(prepare.messages), schema = body.response_format.json_schema.schema;
-  const short = paragraph.split(' ').slice(0, 75).join(' ');
   assert.equal(schema.properties.paragraphs.minItems, 4); assert.equal(schema.properties.paragraphs.maxItems, 4);
   assert.equal(schema.properties.paragraphs.items.pattern, undefined); assert.equal(body.stream, true);
-  const normalized = normalizeLocalDraft({ title: draft.title, paragraphs: [short, short, short, short], questions: draft.questions });
+  assert.ok(schema.properties.experienceQuestion); assert.ok(schema.properties.opinionQuestion); assert.equal(schema.properties.questions, undefined);
+  const normalized = normalizeLocalDraft(localCandidate);
   assert.equal(normalized.article.split('\n\n').length, 4); assert.equal(Object.keys(normalized).sort().join(','), 'article,questions,title');
   assert.throws(() => normalizeLocalDraft({ ...draft }));
-  assert.throws(() => normalizeLocalDraft({ title: draft.title, paragraphs: ['Too short.', 'Too short.', 'Too short.', 'Too short.'], questions: draft.questions }), /invalid_draft/);
+  assert.throws(() => normalizeLocalDraft({ ...localCandidate, paragraphs: ['Too short.', 'Too short.', 'Too short.', 'Too short.'] }), /invalid_draft/);
 });
 await test('one bounded local revision repairs a short draft; two failures are never published', async () => {
-  const short = paragraph.split(' ').slice(0, 75).join(' ');
-  const valid = { title: draft.title, paragraphs: [short, short, short, short], questions: draft.questions };
+  const valid = localCandidate;
   const invalid = { ...valid, paragraphs: ['Too short.', 'Too short.', 'Too short.', 'Too short.'] };
   let calls = 0;
   const result = await generateValidatedDraft(prepare.messages, async messages => { calls++; if (calls === 2) assert.match(messages.at(-1).content, /8 English words/); return calls === 1 ? invalid : valid; });
@@ -112,5 +118,25 @@ await test('streamed local completion stays in memory and requires a complete st
   assert.deepEqual(await readLocalCompletion(new Response(sse)), JSON.parse(content));
   await assert.rejects(readLocalCompletion(new Response(sse.replace('"stop"', '"length"'))), /incomplete_inference/);
   await assert.rejects(readLocalCompletion(new Response(sse.replace('data: [DONE]', ': omitted'))), /incomplete_inference/);
+});
+await test('quality checks reject three comprehension questions, padding, and generic morals', async () => {
+  assert.throws(() => validateDraft({ ...draft, questions: [draft.questions[0], 'How did the neighbors solve the problem together?', 'What happened after the garden was rearranged?'] }), error => error.qualityReason === 'question_roles');
+  assert.throws(() => qualitySummary({ ...draft, article: draft.article + ' ' + fixtureParagraphs[0] }), error => error.qualityReason === 'repeated_language');
+  assert.throws(() => qualitySummary({ ...draft, article: draft.article + ' They learned a valuable lesson.' }), error => error.qualityReason === 'generic_moral');
+  const withoutDialogue = { ...draft, article: draft.article.replaceAll('"', '') };
+  assert.doesNotThrow(() => qualitySummary(withoutDialogue, { requireDialogue: false }));
+  assert.throws(() => qualitySummary(withoutDialogue, { requireDialogue: true }), error => error.qualityReason === 'narrative_dialogue_missing');
+  assert.throws(() => qualitySummary(draft, { expressions: ['at the time', 'shared garden', 'behind their building'] }), error => error.qualityReason === 'expressions_clustered');
+});
+await test('dry run uses only public synthetic input and never invokes a personal API', async () => {
+  const originalFetch = globalThis.fetch; globalThis.fetch = () => { throw new Error('network must not be used by dry-run orchestration'); };
+  try {
+    const result = await runDryPreparation({ generate: async messages => { assert.match(messages[1].content, /shared garden/); return draft; } });
+    assert.equal(result.dryRun, true); assert.equal(result.published, false); assert.equal(result.quality.expressionsUsed, 4);
+    assert.equal(result.quality.questionRoles.length, 3); assert.equal(result.quality.expressionParagraphs, 4);
+    assert.ok(!JSON.stringify(result).includes(paragraph));
+  } finally { globalThis.fetch = originalFetch; }
+  const workflow = await fs.readFile(new URL('../.github/workflows/fly-reading.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /FLY_READING_DRY_RUN:.*github\.event_name == 'push'.*inputs\.dry_run == true/);
 });
 console.log(JSON.stringify({ ok: true, checks, network: 'all mocked; no credentials or paid inference' }, null, 2));

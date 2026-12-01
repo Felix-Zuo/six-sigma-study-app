@@ -12,10 +12,12 @@ export const shanghaiDate = (date = new Date()) => new Date(date.getTime() + 8 *
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const wordCount = value => (value.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g) ?? []).length;
 const SAFE_ERRORS = new Set(['invalid_date', 'invalid_draft', 'invalid_brief_status', 'invalid_public_brief', 'empty_response', 'response_too_large', 'invalid_response_json', 'github_oidc_unavailable', 'github_oidc_rejected', 'invalid_github_oidc', 'workflow_api_unavailable', 'local_model_start_failed', 'local_model_start_timeout', 'local_inference_failed', 'incomplete_inference', 'invalid_model_json', 'draft_save_unconfirmed', 'invalid_save_confirmation', 'untrusted_workflow_context', 'unsupported_runtime', 'runtime_extract_failed', 'runtime_binary_missing', 'public_artifact_range_failed', 'public_artifact_size_mismatch', 'public_artifact_download_failed', 'public_artifact_checksum_mismatch']);
+const QUALITY_REASONS = new Set(['question_roles', 'repeated_language', 'generic_moral', 'narrative_dialogue_missing', 'expressions_clustered']);
 export function safeFailure(error) {
   const result = { ok: false, code: SAFE_ERRORS.has(error?.message) ? error.message : ['AbortError', 'TimeoutError'].includes(error?.name) ? 'deadline_exceeded' : 'unexpected_failure' };
   for (const key of ['httpStatus', 'words', 'paragraphs', 'questions']) if (Number.isSafeInteger(error?.[key]) && error[key] >= 0 && error[key] <= 1_000_000) result[key] = error[key];
   if (['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT'].includes(error?.cause?.code)) result.networkCode = error.cause.code;
+  if (QUALITY_REASONS.has(error?.qualityReason)) result.qualityReason = error.qualityReason;
   return result;
 }
 export function validateDate(value) {
@@ -38,7 +40,36 @@ export function validateDraft(value) {
       paragraphs: typeof value?.article === 'string' ? value.article.trim().split(/\n\s*\n/).length : 0,
       questions: Array.isArray(value?.questions) ? value.questions.length : 0,
     });
-  return { title: value.title.trim(), article: value.article.trim(), questions: value.questions.map(question => question.trim()) };
+  const result = { title: value.title.trim(), article: value.article.trim(), questions: value.questions.map(question => question.trim()) };
+  qualitySummary(result); return result;
+}
+export function qualitySummary(draft, { requireDialogue = false, expressions = [] } = {}) {
+  const fail = qualityReason => { throw Object.assign(new Error('invalid_draft'), { qualityReason, words: wordCount(draft.article), paragraphs: draft.article.split(/\n\s*\n/).length, questions: draft.questions.length }); };
+  const [comprehension, experience, opinion] = draft.questions;
+  if (!/^(?:what|why|how|where|when|who|which)\b/i.test(comprehension) || /\b(?:you|your)\b/i.test(comprehension)
+    || !/\b(?:you|your)\b/i.test(experience) || !/\b(?:ever|time|experience|happened|remember|recall|when)\b/i.test(experience)
+    || !/\b(?:you|your)\b/i.test(opinion) || !/\b(?:think|agree|opinion|should|would|better|important|prefer)\b/i.test(opinion) || !/\b(?:why|reasons?)\b/i.test(opinion)) fail('question_roles');
+  const words = draft.article.toLowerCase().match(/[a-z]+(?:['’-][a-z]+)*/g) ?? [], seen = new Set();
+  for (let i = 0; i + 10 <= words.length; i++) { const phrase = words.slice(i, i + 10).join(' '); if (seen.has(phrase)) fail('repeated_language'); seen.add(phrase); }
+  if (/\b(?:learned a valuable lesson|decided to be more intentional|be more aware of my surroundings and my responsibilities)\b/i.test(draft.article)) fail('generic_moral');
+  const dialogue = /["“][^"”\n]{10,240}["”]/.test(draft.article);
+  if (requireDialogue && !dialogue) fail('narrative_dialogue_missing');
+  const paragraphs = draft.article.toLowerCase().split(/\n\s*\n/);
+  const hits = paragraphs.map(paragraph => expressions.filter(expression => paragraph.includes(expression.toLowerCase())).length);
+  if (hits[0] > 2) fail('expressions_clustered');
+  return { questionRoles: ['comprehension', 'personal_experience', 'opinion_with_reasons'], repeatedTenWordPhrases: 0,
+    narrativeDialogueRequired: requireDialogue, directDialogue: dialogue,
+    expressionsUsed: expressions.filter(expression => draft.article.toLowerCase().includes(expression.toLowerCase())).length,
+    expressionParagraphs: hits.filter(count => count > 0).length };
+}
+function qualityOptions(messages) {
+  for (const message of messages) {
+    if (message.role !== 'user') continue;
+    try { const brief = JSON.parse(message.content); if (typeof brief.focus !== 'string') continue;
+      return { requireDialogue: /personal narrative|clear sequence/i.test(brief.focus), expressions: Array.isArray(brief.expressions) ? brief.expressions.filter(value => typeof value === 'string' && value.length < 80).slice(0, 8) : [] };
+    } catch { }
+  }
+  return {};
 }
 function messagesFromResponse(value) {
   if (!value || !['ready', 'deleted', 'prepare'].includes(value.status)) throw new Error('invalid_brief_status');
@@ -81,24 +112,27 @@ async function freePort() {
   const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port;
 }
 export function localInferenceBody(messages) {
-  const transport = '\nLocal output format: use title, paragraphs, questions. Replace the article string with an array of EXACTLY FOUR coherent paragraphs. Each paragraph should contain 75–85 English words, about five developed sentences, and end as a complete sentence. Target 320 words total. Develop an opening scene, unfolding incident, reflection, and resolution, with concrete actions and natural details. Do not compress the story into a summary. The program joins paragraphs into the article afterwards. Keep every other content and question requirement above.';
+  const narrative = qualityOptions(messages).requireDialogue;
+  const transport = '\nLocal output format overrides the transport fields above: return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion. Use EXACTLY FOUR paragraphs of roughly 75–85 words each, target 320 words total. Write natural B2–C1 English with varied sentence structures, concrete details and clear cause and effect. Avoid repeating sentences or long phrases, padding, vague moral lessons, and phrases such as "learned a valuable lesson". Weave the supplied expressions across the passage; never crowd three or four into the opening. ' +
+    (narrative ? 'For this personal narrative, develop a specific incident with a believable misunderstanding or change and a concrete resolution. Include at least one short line of actual dialogue in double quotation marks. Show feelings through actions rather than generic statements. ' : 'Follow the requested focus and genre: use specific everyday examples and reasoned comparisons when appropriate. Do not force an opinion or comparison passage into a fictional dialogue. ') +
+    'comprehensionQuestion asks what happened or why, answerable from the passage, without addressing the reader as you. experienceQuestion asks the reader to recall their own past experience, e.g. "Can you recall a time when ...?". opinionQuestion asks what the reader thinks and why, e.g. "Do you think ... , and why?". Make all three questions specific to the passage and end each with a question mark. They must be three different tasks, not three comprehension questions. The program joins paragraphs into article and collects the questions afterwards.';
   return { messages: messages.map(message => message.role === 'system' ? { ...message, content: message.content + transport } : message),
     stream: true, max_tokens: 2000, temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0,
     presence_penalty: 1.5, reasoning_effort: 'none', chat_template_kwargs: { enable_thinking: false },
     response_format: { type: 'json_schema', json_schema: { name: 'daily_reading', strict: true, schema: {
-      type: 'object', additionalProperties: false, required: ['title', 'paragraphs', 'questions'], properties: {
+      type: 'object', additionalProperties: false, required: ['title', 'paragraphs', 'comprehensionQuestion', 'experienceQuestion', 'opinionQuestion'], properties: {
         title: { type: 'string' },
         paragraphs: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'string' } },
-        questions: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'string' } },
+        comprehensionQuestion: { type: 'string' }, experienceQuestion: { type: 'string' }, opinionQuestion: { type: 'string' },
       },
     } } },
   };
 }
 export function normalizeLocalDraft(value) {
-  if (!value || Object.keys(value).sort().join(',') !== 'paragraphs,questions,title'
+  if (!value || Object.keys(value).sort().join(',') !== 'comprehensionQuestion,experienceQuestion,opinionQuestion,paragraphs,title'
     || !Array.isArray(value.paragraphs) || value.paragraphs.length !== 4
     || value.paragraphs.some(paragraph => typeof paragraph !== 'string' || /[\r\n]/.test(paragraph))) throw new Error('invalid_model_json');
-  return validateDraft({ title: value.title, article: value.paragraphs.join('\n\n'), questions: value.questions });
+  return validateDraft({ title: value.title, article: value.paragraphs.join('\n\n'), questions: [value.comprehensionQuestion, value.experienceQuestion, value.opinionQuestion] });
 }
 export async function readLocalCompletion(response) {
   if (!response.body) throw new Error('empty_response');
@@ -130,11 +164,11 @@ export async function generateValidatedDraft(messages, infer, progress = () => {
   for (let attempt = 0; attempt < 2; attempt++) {
     progress(attempt === 0 ? 'inference' : 'inference_revision');
     const candidate = await infer(current);
-    try { return normalizeLocalDraft(candidate); }
+    try { const normalized = normalizeLocalDraft(candidate); qualitySummary(normalized, qualityOptions(messages)); return normalized; }
     catch (error) {
       if (attempt !== 0 || !['invalid_draft', 'invalid_model_json'].includes(error.message)) throw error;
       const measured = Array.isArray(candidate?.paragraphs) ? wordCount(candidate.paragraphs.filter(value => typeof value === 'string').join(' ')) : 0;
-      current = [...messages, { role: 'assistant', content: JSON.stringify(candidate) }, { role: 'user', content: `Revise this draft once. Its article actually contains ${measured} English words. It must contain 270–350 words, target 320. Write four complete paragraphs of around 80 words each, adding concrete actions, dialogue or relevant reflections when more detail is needed. Keep a coherent natural story, use only English, and keep exactly three distinct full questions ending in question marks. Return the same title, paragraphs, questions JSON format.` }];
+      current = [...messages, { role: 'assistant', content: JSON.stringify(candidate) }, { role: 'user', content: `Rewrite this draft once to fix quality, rather than padding it with repeated thoughts. Its article actually contains ${measured} English words; it needs 270–350, target 320. Validation issue: ${QUALITY_REASONS.has(error.qualityReason) ? error.qualityReason : 'length_or_format'}. Write four complete paragraphs with concrete actions or relevant everyday examples. Avoid repeated language and generic moral conclusions. Use the supplied expressions across the passage. The second question must ask about the reader's own past experience; the third must ask for an opinion and reasons. Return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion.` }];
     }
   }
   throw new Error('invalid_draft');
@@ -173,6 +207,7 @@ export async function runPreparation({ date = shanghaiDate(), request = requestW
   const initial = await request(date); const messages = messagesFromResponse(initial);
   if (!messages) return { status: initial.status, created: false, inferred: false };
   const draft = validateDraft(await generate(messages, { directory, progress }));
+  const quality = qualitySummary(draft, qualityOptions(messages));
   progress('saving_verified_draft');
   let result;
   try { result = await request(date, draft); }
@@ -185,15 +220,31 @@ export async function runPreparation({ date = shanghaiDate(), request = requestW
   if (!result || !['ready', 'deleted'].includes(result.status) || typeof result.created !== 'boolean') throw new Error('invalid_save_confirmation');
   return { status: result.status, created: result.created, inferred: true,
     words: wordCount(draft.article), paragraphs: draft.article.split(/\n\s*\n/).length, questions: draft.questions.length,
+    quality,
     sha256: createHash('sha256').update(JSON.stringify(draft)).digest('hex') };
+}
+export async function runDryPreparation({ generate = generateLocalDraft, directory, progress = () => {} } = {}) {
+  // Entirely public synthetic exercise. Never reads a learner's library, activity, or API.
+  const brief = { level: 'B2–C1', style: 'natural American English', topic: 'a misunderstanding while two neighbors organize a shared garden',
+    focus: 'personal narrative and clear sequence', targetWords: '300–330', expressions: ['at the time', 'looking back', 'after a while', 'it turned out that'] };
+  const messages = [{ role: 'system', content: 'Write an original English reading exercise for an adult B2–C1 learner, never an official IELTS test. Use natural varied American English, a plausible concrete situation, and the four supplied expressions naturally. Use only English. Do not invent facts about a learner or mention real identities. The article needs 270–350 words. Ask exactly three separate questions: factual comprehension, the reader\'s own past experience, and an opinion with reasons. No answers or translations.' }, { role: 'user', content: JSON.stringify(brief) }];
+  const draft = validateDraft(await generate(messages, { directory, progress }));
+  const quality = qualitySummary(draft, qualityOptions(messages));
+  return { dryRun: true, published: false, words: wordCount(draft.article), paragraphs: draft.article.split(/\n\s*\n/).length,
+    questions: draft.questions.length, quality, sha256: createHash('sha256').update(JSON.stringify(draft)).digest('hex') };
 }
 async function main() {
   if (process.env.GITHUB_ACTIONS !== 'true' || process.env.GITHUB_REPOSITORY !== 'Felix-Zuo/six-sigma-study-app'
     || !['refs/heads/main', 'refs/heads/feat/fly-view-personal-learning-090'].includes(process.env.GITHUB_REF)
     || !['schedule', 'push', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)) throw new Error('untrusted_workflow_context');
   const date = process.env.FLY_READING_DATE || shanghaiDate(new Date(Date.now() + (process.env.GITHUB_EVENT_NAME === 'push' ? 86_400_000 : 0))); validateDate(date);
+  const dryRun = process.env.FLY_READING_DRY_RUN === 'true';
+  if (dryRun && !['push', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)) throw new Error('untrusted_workflow_context');
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'fly-reading-'));
-  try { console.log(JSON.stringify(await runPreparation({ date, directory, progress: stage => console.log(JSON.stringify({ stage })) }))); }
+  try {
+    const options = { date, directory, progress: stage => console.log(JSON.stringify({ stage })) };
+    console.log(JSON.stringify(await (dryRun ? runDryPreparation(options) : runPreparation(options))));
+  }
   finally {
     const resolved = path.resolve(directory);
     if (path.dirname(resolved) === path.resolve(os.tmpdir()) && path.basename(resolved).startsWith('fly-reading-')) await fs.rm(resolved, { recursive: true, force: true });
