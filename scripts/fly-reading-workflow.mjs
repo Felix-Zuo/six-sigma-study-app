@@ -66,10 +66,14 @@ function qualityOptions(messages) {
   for (const message of messages) {
     if (message.role !== 'user') continue;
     try { const brief = JSON.parse(message.content); if (typeof brief.focus !== 'string') continue;
-      return { requireDialogue: /personal narrative|clear sequence/i.test(brief.focus), expressions: Array.isArray(brief.expressions) ? brief.expressions.filter(value => typeof value === 'string' && value.length < 80).slice(0, 8) : [] };
+      return { requireDialogue: /personal narrative|clear sequence/i.test(brief.focus), lighter: brief.targetWords === '270–290', expressions: Array.isArray(brief.expressions) ? brief.expressions.filter(value => typeof value === 'string' && value.length < 80).slice(0, 8) : [] };
     } catch { }
   }
   return {};
+}
+export function writingTarget(messages) {
+  // Only the explicit server-defined light tier changes the target; arbitrary ranges do not.
+  return qualityOptions(messages).lighter ? { paragraphRange: '68–72', total: 280 } : { paragraphRange: '75–82', total: 315 };
 }
 function messagesFromResponse(value) {
   if (!value || !['ready', 'deleted', 'prepare'].includes(value.status)) throw new Error('invalid_brief_status');
@@ -113,7 +117,8 @@ async function freePort() {
 }
 export function localInferenceBody(messages) {
   const narrative = qualityOptions(messages).requireDialogue;
-  const transport = '\nLocal output format overrides the transport fields above: return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion. Use EXACTLY FOUR paragraphs of roughly 75–85 words each, target 320 words total. Write natural B2–C1 English with varied sentence structures, concrete details and clear cause and effect. Avoid repeating sentences or long phrases, padding, vague moral lessons, and phrases such as "learned a valuable lesson". Weave the supplied expressions across the passage; never crowd three or four into the opening. ' +
+  const target = writingTarget(messages);
+  const transport = `\nLocal output format overrides the transport fields above: return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion. Use EXACTLY FOUR paragraphs of roughly ${target.paragraphRange} words each, target ${target.total} words total. Write natural B2–C1 English with varied sentence structures, concrete details and clear cause and effect. Avoid repeating sentences or long phrases, padding, vague moral lessons, and phrases such as "learned a valuable lesson". Weave the supplied expressions across the passage; never crowd three or four into the opening. ` +
     (narrative ? 'For this personal narrative, develop a specific incident with a believable misunderstanding or change and a concrete resolution. Include at least one short line of actual dialogue in double quotation marks. Show feelings through actions rather than generic statements. ' : 'Follow the requested focus and genre: use specific everyday examples and reasoned comparisons when appropriate. Do not force an opinion or comparison passage into a fictional dialogue. ') +
     'comprehensionQuestion asks what happened or why, answerable from the passage, without addressing the reader as you. experienceQuestion asks the reader to recall their own past experience, e.g. "Can you recall a time when ...?". opinionQuestion asks what the reader thinks and why, e.g. "Do you think ... , and why?". Make all three questions specific to the passage and end each with a question mark. They must be three different tasks, not three comprehension questions. The program joins paragraphs into article and collects the questions afterwards.';
   return { messages: messages.map(message => message.role === 'system' ? { ...message, content: message.content + transport } : message),
@@ -159,7 +164,7 @@ export async function readLocalCompletion(response) {
   try { return JSON.parse(content); } catch { throw new Error('invalid_model_json'); }
 }
 export async function generateValidatedDraft(messages, infer, progress = () => {}) {
-  let current = messages;
+  let current = messages; const target = writingTarget(messages);
   // At most two local CPU completions; no paid API, unbounded repair loop, or discarded drafts on disk.
   for (let attempt = 0; attempt < 2; attempt++) {
     progress(attempt === 0 ? 'inference' : 'inference_revision');
@@ -168,7 +173,7 @@ export async function generateValidatedDraft(messages, infer, progress = () => {
     catch (error) {
       if (attempt !== 0 || !['invalid_draft', 'invalid_model_json'].includes(error.message)) throw error;
       const measured = Array.isArray(candidate?.paragraphs) ? wordCount(candidate.paragraphs.filter(value => typeof value === 'string').join(' ')) : 0;
-      current = [...messages, { role: 'assistant', content: JSON.stringify(candidate) }, { role: 'user', content: `Rewrite this draft once to fix quality, rather than padding it with repeated thoughts. Its article actually contains ${measured} English words; it needs 270–350, target 320. Validation issue: ${QUALITY_REASONS.has(error.qualityReason) ? error.qualityReason : 'length_or_format'}. Write four complete paragraphs with concrete actions or relevant everyday examples. Avoid repeated language and generic moral conclusions. Use the supplied expressions across the passage. The second question must ask about the reader's own past experience; the third must ask for an opinion and reasons. Return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion.` }];
+      current = [...messages, { role: 'assistant', content: JSON.stringify(candidate) }, { role: 'user', content: `Rewrite this draft once to fix quality, rather than padding it with repeated thoughts. Its article actually contains ${measured} English words; it needs 270–350, target ${target.total}. Validation issue: ${QUALITY_REASONS.has(error.qualityReason) ? error.qualityReason : 'length_or_format'}. Write four complete paragraphs of roughly ${target.paragraphRange} words each with concrete actions or relevant everyday examples. Avoid repeated language and generic moral conclusions. Use the supplied expressions across the passage. The second question must ask about the reader's own past experience; the third must ask for an opinion and reasons. Return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion.` }];
     }
   }
   throw new Error('invalid_draft');

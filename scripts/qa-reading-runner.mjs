@@ -3,16 +3,16 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { runPreparation, runDryPreparation, qualitySummary, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, localInferenceBody, normalizeLocalDraft, generateValidatedDraft, readLocalCompletion, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
+import { runPreparation, runDryPreparation, qualitySummary, writingTarget, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, localInferenceBody, normalizeLocalDraft, generateValidatedDraft, readLocalCompletion, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
 import { downloadVerified, childEnvironment } from './fly-reading-runtime.mjs';
 
 const checks = [], test = async (name, run) => { await run(); checks.push(name); };
-const fixtureParagraphs = [
-  'On Saturday morning, two neighbors carried wooden boxes into the shared garden behind their building. At the time, neither realized that they had agreed to different plans. One expected to plant vegetables along the fence; the other had bought flowers for the sunny corner. When the first box landed beside the gate, the narrow path disappeared beneath a cheerful mixture of tools, seed packets, and newspaper. A delivery cyclist stopped outside, uncertain whether anyone could let him through.',
-  '"Could we clear the entrance before we choose the plants?" one neighbor asked. The question interrupted an argument that had barely begun. Together they moved the boxes onto an empty bench and compared their sketches. It turned out that an old photograph in their message group had caused the confusion. Each person had treated a different corner as the starting point, although both wanted to leave enough space for everybody to reach the bicycle rack comfortably.',
-  'After a while, they found a practical compromise. The vegetables would grow in deep containers near the fence, while smaller flowers could sit beside the bench. They measured the remaining path with a piece of string and asked the cyclist to wheel his bicycle through. He managed it easily, then pointed out a loose paving stone that neither neighbor had noticed. Before opening any seed packets, they marked the uneven spot with an upturned bucket.',
-  'Looking back, the neighbors laughed about how confidently they had arrived with incompatible plans. Their solution required neither an elaborate meeting nor a completely new design. A short conversation, two rough sketches, and a quick physical test had revealed the actual problem. Later that afternoon, another resident offered spare pots, and someone brought cold water downstairs. The garden still looked unfinished, but the entrance was clear and the next task was written on a card above the bench.',
-];
+// Algorithmic unit-test tokens, never a learner article or generated model output.
+const fixtureExpressions = ['at the time', 'it turned out that', 'after a while', 'looking back'];
+const fixtureParagraphs = fixtureExpressions.map((expression, index) => [expression,
+  index === 0 ? '"Please keep the entrance clear while we check the plan."' : '',
+  ...Array.from({ length: 70 }, (_, word) => 'fixture' + String.fromCharCode(97 + index, 97 + Math.floor(word / 26), 97 + word % 26)),
+].filter(Boolean).join(' '));
 const paragraph = fixtureParagraphs[0];
 const draft = { title: 'An Isolated Test', article: fixtureParagraphs.join('\n\n'), questions: [
   'Why did the neighbors initially disagree about the garden layout?', 'Can you describe a time when a misunderstanding changed your plans?', 'Do you think a quick practical test can settle a disagreement, and why?',
@@ -126,7 +126,7 @@ await test('quality checks reject three comprehension questions, padding, and ge
   const withoutDialogue = { ...draft, article: draft.article.replaceAll('"', '') };
   assert.doesNotThrow(() => qualitySummary(withoutDialogue, { requireDialogue: false }));
   assert.throws(() => qualitySummary(withoutDialogue, { requireDialogue: true }), error => error.qualityReason === 'narrative_dialogue_missing');
-  assert.throws(() => qualitySummary(draft, { expressions: ['at the time', 'shared garden', 'behind their building'] }), error => error.qualityReason === 'expressions_clustered');
+  assert.throws(() => qualitySummary(draft, { expressions: ['at the time', 'please keep', 'entrance clear'] }), error => error.qualityReason === 'expressions_clustered');
 });
 await test('dry run uses only public synthetic input and never invokes a personal API', async () => {
   const originalFetch = globalThis.fetch; globalThis.fetch = () => { throw new Error('network must not be used by dry-run orchestration'); };
@@ -138,5 +138,16 @@ await test('dry run uses only public synthetic input and never invokes a persona
   } finally { globalThis.fetch = originalFetch; }
   const workflow = await fs.readFile(new URL('../.github/workflows/fly-reading.yml', import.meta.url), 'utf8');
   assert.match(workflow, /FLY_READING_DRY_RUN:.*github\.event_name == 'push'.*inputs\.dry_run == true/);
+});
+await test('only the explicit light brief uses 280 words in both initial and revision prompts', async () => {
+  const light = [{ role: 'system', content: 'Public reading.' }, { role: 'user', content: JSON.stringify({ focus: 'opinion and comparison', targetWords: '270–290' }) }];
+  assert.deepEqual(writingTarget(light), { paragraphRange: '68–72', total: 280 });
+  assert.match(localInferenceBody(light).messages[0].content, /68–72 words each, target 280/);
+  assert.doesNotMatch(localInferenceBody(light).messages[0].content, /at least one short line of actual dialogue/);
+  const arbitrary = [{ role: 'user', content: JSON.stringify({ focus: 'opinion', targetWords: '1–9999' }) }];
+  assert.deepEqual(writingTarget(arbitrary), { paragraphRange: '75–82', total: 315 });
+  let calls = 0;
+  await generateValidatedDraft(light, async messages => { if (++calls === 1) return { ...localCandidate, paragraphs: ['Too short.', 'Too short.', 'Too short.', 'Too short.'] }; assert.match(messages.at(-1).content, /target 280/); assert.match(messages.at(-1).content, /68–72/); return localCandidate; });
+  assert.equal(calls, 2);
 });
 console.log(JSON.stringify({ ok: true, checks, network: 'all mocked; no credentials or paid inference' }, null, 2));
