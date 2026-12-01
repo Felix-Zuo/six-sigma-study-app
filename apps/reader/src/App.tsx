@@ -372,8 +372,8 @@ type PageGroup = {
 
 const defaultBookId = "six-sigma-black-belt";
 const defaultBookTitle = "六西格玛黑带教材";
-const productVersionLabel = "Beta 0.10.0";
-const productVersionId = "0.10.0-beta";
+const productVersionLabel = "Beta 0.10.1";
+const productVersionId = "0.10.1-beta";
 const githubProfileUrl = "https://github.com/Felix-Zuo";
 const catalogPath = "content/catalog.json";
 const bundledQuestionBankPath = "content/private/question-bank.private.json";
@@ -4879,7 +4879,7 @@ export function App() {
         <details className="fly-settings-disclosure">
           <summary>学习记录同步</summary><LearningActivityPanel/>
         </details>
-        <UpdateCenter endpoint={SERVICE_URL} currentVersionCode={1000} currentVersion="0.10.0-beta"/>
+        <UpdateCenter endpoint={SERVICE_URL} currentVersionCode={1001} currentVersion="0.10.1-beta"/>
 
         <section className="settingsPanel">
           <h2>显示</h2>

@@ -100,8 +100,16 @@ final class BackgroundSyncStore {
         String hash = digest(material);
         if (!hash.equals(fingerprints.optString(id))) { inbox.put(id, material); fingerprints.put(id, hash); }
         seen.put(id, revision);
-        if (!material.isNull("deletedAt") && material.has("deletedAt")) map(state, "notifications").remove(id);
-        else if (announce && revision > before) map(state, "notifications").put(id, material);
+        JSONObject notifications = map(state, "notifications");
+        boolean report = dailyReport(id), pendingReport = report && notifications.has(id);
+        if (!material.isNull("deletedAt") && material.has("deletedAt")) notifications.remove(id);
+        else if (revision > before && (announce || pendingReport)) {
+            // The daily ID is the delivery identity, including later manual edits.
+            // A previously seen report with no pending alert is already delivered;
+            // this also respects the durable seen/pending state from 0.10.0.
+            // Until the first alert succeeds, keep its payload at the latest version.
+            if (!report || before == 0 || pendingReport) notifications.put(id, material);
+        }
 
     }
     static synchronized void materialReceipt(Context context, JSONObject sent, JSONObject remote, boolean conflict) throws Exception {
@@ -172,9 +180,16 @@ final class BackgroundSyncStore {
         state.remove("batch"); state.remove("batchId");
     }
     static synchronized void notified(Context context, String id, long revision) throws Exception {
-        JSONObject state = read(context), entries = map(state, "notifications"); JSONObject material = entries.optJSONObject(id);
-        if (material != null && material.getLong("revision") == revision) entries.remove(id);
+        JSONObject state = read(context);
+        notifiedState(state, id, revision);
         save(context, state);
+    }
+    private static boolean dailyReport(String id) { return id.matches("daily-report-20[0-9]{2}-[0-9]{2}-[0-9]{2}"); }
+    static void notifiedState(JSONObject state, String id, long revision) throws Exception {
+        JSONObject entries = map(state, "notifications"), material = entries.optJSONObject(id);
+        // A newer same-day report can arrive while an older alert is being shown.
+        // Successful delivery settles that day's alert, but never removes its inbox.
+        if (material != null && (dailyReport(id) || material.getLong("revision") == revision)) entries.remove(id);
     }
     static synchronized void releaseNotified(Context context, long code) throws Exception {
         JSONObject state = read(context); state.put("releaseNotified", code); save(context, state);

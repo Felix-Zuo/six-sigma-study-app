@@ -99,4 +99,69 @@ public class BackgroundSyncStateTest {
         remote.put("textEn", sent.getString("textEn")); sent.getJSONArray("terms").getJSONObject(0).put("contextMeaning", "");
         assertFalse(BackgroundSyncRules.materialReceiptMatches(sent, remote));
     }
+    @Test public void firstDailyReportAlertTracksLatestPendingVersionUntilItSucceeds() throws Exception {
+        String id = "daily-report-2026-12-02";
+        JSONObject state = new JSONObject();
+        BackgroundSyncStore.acceptRemoteState(state, material(id, 1), true);
+        BackgroundSyncStore.acceptRemoteState(state, material(id, 2), true);
+        assertEquals(2, state.getJSONObject("notifications").getJSONObject(id).getLong("revision"));
+        assertEquals(2, state.getJSONObject("materials").getJSONObject(id).getLong("revision"));
+        // A delayed success for the old payload settles the single daily alert.
+        BackgroundSyncStore.notifiedState(state, id, 1);
+        assertEquals(0, state.getJSONObject("notifications").length());
+        assertEquals(2, state.getJSONObject("materials").getJSONObject(id).getLong("revision"));
+        BackgroundSyncStore.acceptRemoteState(state, material(id, 3), true);
+        assertEquals(0, state.getJSONObject("notifications").length());
+        assertEquals(3, state.getJSONObject("materials").getJSONObject(id).getLong("revision"));
+    }
+    @Test public void deliveredReportUpdatesAndManualEditsStayInInboxAcrossRestartWithoutAnotherAlert() throws Exception {
+        String id = "daily-report-2026-12-02";
+        JSONObject state = new JSONObject();
+        BackgroundSyncStore.acceptRemoteState(state, material(id, 1), true);
+        BackgroundSyncStore.notifiedState(state, id, 1);
+        String firstBatch = BackgroundSyncStore.inboxState(state).getString("batchId");
+        state = new JSONObject(state.toString()); // durable process restart
+        JSONObject manual = material(id, 2).put("textZh", "本人补充的学习说明，必须保留。");
+        BackgroundSyncStore.acceptRemoteState(state, manual, true);
+        BackgroundSyncStore.ackState(state, firstBatch);
+        assertEquals(0, state.getJSONObject("notifications").length());
+        assertEquals(manual.getString("textZh"), state.getJSONObject("materials").getJSONObject(id).getString("textZh"));
+        BackgroundSyncStore.acceptRemoteState(state, material("daily-report-2026-12-03", 1), true);
+        assertTrue(state.getJSONObject("notifications").has("daily-report-2026-12-03"));
+    }
+    @Test public void upgradePreservesDeliveredAndPendingDailyReportStatesWithoutMigration() throws Exception {
+        String id = "daily-report-2026-12-02";
+        JSONObject delivered = new JSONObject().put("seen", new JSONObject().put(id, 1));
+        BackgroundSyncStore.acceptRemoteState(delivered, material(id, 2), true);
+        assertEquals(0, delivered.getJSONObject("notifications").length());
+        assertEquals(2, delivered.getJSONObject("materials").getJSONObject(id).getLong("revision"));
+        JSONObject pending = new JSONObject().put("seen", new JSONObject().put(id, 1))
+            .put("notifications", new JSONObject().put(id, material(id, 1)));
+        BackgroundSyncStore.acceptRemoteState(pending, material(id, 2), true);
+        assertEquals(2, pending.getJSONObject("notifications").getJSONObject(id).getLong("revision"));
+    }
+    @Test public void localReceiptRefreshesAnUnsentReportAlertAndDeletionCancelsIt() throws Exception {
+        String id = "daily-report-2026-12-02";
+        JSONObject state = new JSONObject();
+        BackgroundSyncStore.acceptRemoteState(state, material(id, 1), true);
+        // Upload receipts use announce=false and still must not leave the first alert stale.
+        BackgroundSyncStore.acceptRemoteState(state, material(id, 2), false);
+        assertEquals(2, state.getJSONObject("notifications").getJSONObject(id).getLong("revision"));
+        BackgroundSyncStore.acceptRemoteState(state, material(id, 3).put("deletedAt", "2026-12-02T09:00:00Z"), true);
+        assertFalse(state.getJSONObject("notifications").has(id));
+        assertTrue(state.getJSONObject("materials").getJSONObject(id).has("deletedAt"));
+    }
+    @Test public void ordinaryNotesArticlesAndReadingsStillNotifyPerRevisionAndKeepNewerPendingAlerts() throws Exception {
+        for (String id : new String[]{"ordinary-note", "ordinary-article", "daily-reading-2026-12-02", "daily-report-user-notes"}) {
+            JSONObject state = new JSONObject();
+            BackgroundSyncStore.acceptRemoteState(state, material(id, 1), true);
+            BackgroundSyncStore.notifiedState(state, id, 1);
+            BackgroundSyncStore.acceptRemoteState(state, material(id, 2), true);
+            assertEquals(2, state.getJSONObject("notifications").getJSONObject(id).getLong("revision"));
+            BackgroundSyncStore.notifiedState(state, id, 1);
+            assertEquals(2, state.getJSONObject("notifications").getJSONObject(id).getLong("revision"));
+            BackgroundSyncStore.notifiedState(state, id, 2);
+            assertFalse(state.getJSONObject("notifications").has(id));
+        }
+    }
 }

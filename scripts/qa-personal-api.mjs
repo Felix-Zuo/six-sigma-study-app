@@ -209,7 +209,7 @@ assert.equal((await createReleaseHandler({ env, manifest: { ...manifest, apkUrl:
 let downloadReads = 0; let emitted = 0;
 const apkSize = 6 * 1024 * 1024;
 const downloadHandler = createDownloadHandler({ env, getBlob: async (pathname, options) => {
-  downloadReads++; assert.equal(pathname, "releases/fly-view-0.10.0.apk"); assert.equal(options.access, "private");
+  downloadReads++; assert.equal(pathname, "releases/fly-view-0.10.1.apk"); assert.equal(options.access, "private");
   return { statusCode: 200, blob: { size: apkSize }, stream: new ReadableStream({ pull(controller) {
     if (emitted >= apkSize) { controller.close(); return; }
     const chunk = new Uint8Array(Math.min(65536, apkSize - emitted)); emitted += chunk.byteLength; controller.enqueue(chunk);

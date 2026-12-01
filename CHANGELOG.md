@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.10.1-beta.0] - 2026-12-02
+
+- Updated report settings to explain missing records and automatic catch-up. Report revisions refresh silently after the first notification.
+- The browser notification enrollment page now starts independently of the reader’s offline library.
+
 ## [0.10.0-beta.0] - 2026-12-02
 
 - Reworked the launcher, reading home, material library, reader and settings under the FLY view identity.

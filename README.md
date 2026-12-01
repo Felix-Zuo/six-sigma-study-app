@@ -1,6 +1,6 @@
 # FLY view
 
-**FLY view 0.10.0 beta** adds background delivery of reading material and study records, web push subscriptions and a redesigned mobile reader. See the [mobile interaction and visual design notes](docs/mobile-reading-design.zh.md). See the [release history](CHANGELOG.md), [personal learning design](docs/fly-view-090.md) and [personal sync deployment](docs/personal-sync.md).
+**FLY view 0.10.1 beta** adds background delivery of reading material and study records, web push subscriptions and a redesigned mobile reader. See the [mobile interaction and visual design notes](docs/mobile-reading-design.zh.md). See the [release history](CHANGELOG.md), [personal learning design](docs/fly-view-090.md) and [personal sync deployment](docs/personal-sync.md).
 
 [![CI](https://github.com/Felix-Zuo/six-sigma-study-app/actions/workflows/ci.yml/badge.svg)](https://github.com/Felix-Zuo/six-sigma-study-app/actions/workflows/ci.yml)
 
@@ -16,7 +16,7 @@ Release history is maintained in [CHANGELOG.md](CHANGELOG.md); implementation an
 
 | Metric | Current State |
 | --- | --- |
-| Release | 0.10.0-beta (Android code 1000) |
+| Release | 0.10.1-beta (Android code 1001) |
 | Runtime books | 2 catalog books: full Six Sigma manual + original import-practice workbook |
 | Six Sigma content | 33 chapters, 449 aligned study pages, 174 reader sections |
 | Preserved assets | 475 figure/table/formula PNG runtime assets; EN/ZH image counts 476/476 |
