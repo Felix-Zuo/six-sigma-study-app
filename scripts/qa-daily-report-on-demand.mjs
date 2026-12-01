@@ -99,7 +99,7 @@ await test('Shanghai calendar and 16:30 gate reject early, other days and malfor
   assert.equal((await app.handler(request({ body: '{' }))).status, 400);
   assert.equal(app.factories(), 0);
   const boundary = setup({ now: () => new Date('2026-12-02T08:30:00.000Z') });
-  assert.equal((await boundary.handler(request())).status, 200);
+  assert.equal((await boundary.handler(request())).status, 202);
   const nextDay = setup({ now: () => new Date('2026-12-02T16:00:00.000Z') });
   response = await nextDay.handler(request());
   assert.equal(response.status, 409); assert.equal((await response.json()).error.code, 'not_today');
@@ -159,10 +159,17 @@ await test('late-only evidence reports its actual later interval and never backd
 
 await test('no data stays unknown; stale and missing devices remain visible', async () => {
   const empty = setup();
+  const pending = await empty.handler(request());
+  assert.equal(pending.status, 202);
+  assert.deepEqual(await pending.json(), { materialId: id, created: false, pending: true });
+  assert.equal(await empty.materials.get(id), null);
+  assert.equal(empty.materialStore.counters.creates, 0);
+  const heartbeat = snapshot({ reading: {contactSeconds:0,visibleEnglishWordPositions:0,englishArticleCount:0,englishChapterCount:0,method:'foreground-visible-4s-v1'}, reviews:{word:{again:0,fuzzy:0,remembered:0},phrase:{again:0,fuzzy:0,remembered:0},method:'persisted-fsrs-self-rating-v1'} });
+  await empty.activity.put(heartbeat);
+  assert.equal((await empty.handler(request())).status, 202);
+  assert.equal(await empty.materials.get(id), null);
+  await empty.activity.put(snapshot({revision:2}));
   assert.equal((await empty.handler(request())).status, 200);
-  const unknown = (await empty.materials.get(id)).textZh;
-  assert.match(unknown, /均为未知；不能据此判断你没有学习/);
-  assert.ok(!unknown.includes('单词复习：0')); assert.ok(!unknown.includes('阅读接触：0'));
   const partial = setup();
   await partial.activity.put(snapshot({ observedThroughAt: '2026-12-02T07:00:00.000Z', vocabulary: null }));
   await partial.activityStore.createJson('learning-activity/devices/qa-device-0000000002.json', {
@@ -210,6 +217,7 @@ await test('two simultaneous mobile requests create one immutable initial report
 await test('a racing desktop writer or deletion wins the initial CAS without replacement', async () => {
   for (const deleted of [false, true]) {
     const app = setup();
+    await app.activity.put(snapshot());
     const desktop = existingMaterial(deleted);
     const originalCreate = app.materialStore.createJson.bind(app.materialStore);
     let raced = false;
@@ -230,6 +238,7 @@ await test('a racing desktop writer or deletion wins the initial CAS without rep
 
 await test('an interrupted write is recovered by readback instead of regenerating a competing revision', async () => {
   const app = setup();
+  await app.activity.put(snapshot());
   const originalCreate = app.materialStore.createJson.bind(app.materialStore);
   let failed = false;
   app.materialStore.createJson = async (path, value) => {

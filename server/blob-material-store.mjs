@@ -1,4 +1,5 @@
 import * as blobSdk from "@vercel/blob";
+import { createHash } from "node:crypto";
 import { ApiError, MAX_BODY_BYTES } from "./personal-material.mjs";
 
 async function boundedJson(stream) {
@@ -62,6 +63,24 @@ export function createBlobObjectStore({ sdk = blobSdk, env = process.env, signal
         if (current?.etag && current.etag.replace(/^W\//, "") !== expected) return { replaced: false, etag: current.etag };
         throw error;
       }
+    },
+    // Immutable claims include creates, edits and tombstones, even if a writer
+    // stopped before replacing its head. Never read personal text just to poll.
+    async materialChangeToken(now = Date.now()) {
+      const local = new Date(now + 8 * 3600000);
+      const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
+      const slot = minutes < 450 ? "overnight" : minutes < 990 ? "morning" : "afternoon";
+      const hash = createHash("sha256").update(local.toISOString().slice(0, 10) + "/" + slot + "\n");
+      let cursor;
+      do {
+        const page = await sdk.list({ ...auth, prefix: "personal/", limit: 1000, ...(cursor ? {cursor} : {}) });
+        for (const blob of page.blobs) {
+          if (/\/claims\/b\d+\.json$/.test(blob.pathname)) hash.update(blob.pathname + "\n");
+        }
+        if (page.hasMore && (!page.cursor || page.cursor === cursor)) throw new ApiError(503, "index_unavailable", "材料索引暂不可用。");
+        cursor = page.hasMore ? page.cursor : undefined;
+      } while (cursor);
+      return hash.digest("hex");
     },
     async listHeads(cursor) {
       const result = await sdk.list({ ...auth, prefix: "personal-heads/", limit: 1, ...(cursor ? { cursor } : {}) });

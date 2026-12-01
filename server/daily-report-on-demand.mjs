@@ -23,7 +23,7 @@ export function buildDailyReportMaterial({ date, summary, now }) {
     '',
     `生成时间：${beijingTime(generatedAt)}（北京时间）。`,
     `本次查询截止：${beijingTime(summary.cutoffAt)}（北京时间）；各设备实际采集起点与最后观测时间见下。`,
-    '计划发布时间为 16:30；本次由你主动查收后，使用云端当时已有的统计生成。',
+    '计划发布时间为 16:30；本次使用云端当时已经保存的学习统计自动生成。',
     laterSnapshots
       ? '含 16:30 之后的设备累计快照，无法拆出精确的 16:30 状态；以下按实际较晚观测时间报告，不冒充截至 16:30 的统计。'
       : '不将最后观测后的未知活动补算为零，也不将早于 16:30 的快照当成已完整覆盖到 16:30。',
@@ -83,7 +83,7 @@ export function buildDailyReportMaterial({ date, summary, now }) {
   return validatePersonalMaterial({
     id: `daily-report-${date}`, title: `英语学习日报 · ${date}`, category: 'general', kind: 'memo',
     textEn: '', textZh: lines.join('\n'), terms: [],
-    summary: `按需统计日报 · ${date} · 生成于北京时间 ${beijingTime(generatedAt)} · 仅包含已同步的部分记录`,
+    summary: `自动统计日报 · ${date} · 生成于北京时间 ${beijingTime(generatedAt)} · 仅包含已同步的部分记录`,
     createdAt: generatedAt, updatedAt: generatedAt, revision: 1, source: 'desktop',
   });
 }
@@ -95,7 +95,7 @@ function checkedDate(input, now) {
   }
   try { activityDay(input.date); }
   catch { throw new ApiError(400, 'invalid_report_date', '日报日期必须是有效的 YYYY-MM-DD。'); }
-  if (input.date !== shanghaiDay(now)) throw new ApiError(409, 'not_today', '仅可主动生成北京时间当天的日报。');
+  if (input.date !== shanghaiDay(now)) throw new ApiError(409, 'not_today', '仅可生成北京时间当天的日报。');
   if (now.getTime() < Date.parse(`${input.date}T16:30:00+08:00`)) {
     throw new ApiError(409, 'not_due', '今日日报在北京时间 16:30 后开放查收。');
   }
@@ -107,7 +107,16 @@ function existingResponse(material, headers, created = false) {
   return jsonResponse({ materialId: material.id, created }, 200, headers);
 }
 
-/** Explicit POST only. Neither listing materials nor a GET creates a report. */
+/** Zero heartbeats and vocabulary inventory alone are not evidence of learning. */
+export function hasReportEvidence(summary) {
+  if (!Array.isArray(summary?.devices) || !summary.devices.length || !summary.totals) return false;
+  const totals = summary.totals;
+  return [totals.readingContactSeconds, totals.visibleEnglishWordPositions,
+    ...Object.values(totals.reviews?.word ?? {}), ...Object.values(totals.reviews?.phrase ?? {})]
+    .some(value => Number.isFinite(value) && value > 0);
+}
+
+/** Authenticated automatic POST; list/GET never creates a report. */
 export function createDailyReportHandler({
   env = process.env, storeFactory = createBlobObjectStore,
   activityStoreFactory = createLearningActivityStore, clock = () => new Date(),
@@ -118,7 +127,7 @@ export function createDailyReportHandler({
       headers = responseHeaders(request, env);
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
       authenticate(request, env);
-      if (request.method !== 'POST') throw new ApiError(405, 'method_not_allowed', '请主动查收后再生成日报。');
+      if (request.method !== 'POST') throw new ApiError(405, 'method_not_allowed', '日报生成仅接受经过鉴权的 POST 请求。');
       const now = clock();
       const date = checkedDate(await readJsonRequest(request), now);
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(25000)]);
@@ -128,6 +137,12 @@ export function createDailyReportHandler({
       if (existing) return existingResponse(existing, headers);
       const activity = createLearningActivityRepository(activityStoreFactory({ env, signal }), () => now);
       const summary = await activity.get(date);
+      if (!hasReportEvidence(summary)) {
+        // Do not permanently occupy the daily ID with an empty heartbeat report.
+        const winner = await repository.get(id);
+        if (winner) return existingResponse(winner, headers);
+        return jsonResponse({ materialId: id, created: false, pending: true }, 202, headers);
+      }
       const material = buildDailyReportMaterial({ date, summary, now });
       let result;
       try {
