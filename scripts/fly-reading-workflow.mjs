@@ -12,7 +12,7 @@ export const shanghaiDate = (date = new Date()) => new Date(date.getTime() + 8 *
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const wordCount = value => (value.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g) ?? []).length;
 const SAFE_ERRORS = new Set(['invalid_date', 'invalid_draft', 'invalid_brief_status', 'invalid_public_brief', 'empty_response', 'response_too_large', 'invalid_response_json', 'github_oidc_unavailable', 'github_oidc_rejected', 'invalid_github_oidc', 'workflow_api_unavailable', 'local_model_start_failed', 'local_model_start_timeout', 'local_inference_failed', 'incomplete_inference', 'invalid_model_json', 'draft_save_unconfirmed', 'invalid_save_confirmation', 'untrusted_workflow_context', 'unsupported_runtime', 'runtime_extract_failed', 'runtime_binary_missing', 'public_artifact_range_failed', 'public_artifact_size_mismatch', 'public_artifact_download_failed', 'public_artifact_checksum_mismatch']);
-const QUALITY_REASONS = new Set(['question_roles', 'repeated_language', 'generic_moral', 'narrative_dialogue_missing', 'expressions_clustered']);
+const QUALITY_REASONS = new Set(['question_roles', 'repeated_language', 'generic_moral', 'expressions_clustered']);
 export function safeFailure(error) {
   const result = { ok: false, code: SAFE_ERRORS.has(error?.message) ? error.message : ['AbortError', 'TimeoutError'].includes(error?.name) ? 'deadline_exceeded' : 'unexpected_failure' };
   for (const key of ['httpStatus', 'words', 'paragraphs', 'questions']) if (Number.isSafeInteger(error?.[key]) && error[key] >= 0 && error[key] <= 1_000_000) result[key] = error[key];
@@ -43,7 +43,7 @@ export function validateDraft(value) {
   const result = { title: value.title.trim(), article: value.article.trim(), questions: value.questions.map(question => question.trim()) };
   qualitySummary(result); return result;
 }
-export function qualitySummary(draft, { requireDialogue = false, expressions = [] } = {}) {
+export function qualitySummary(draft, { preferDialogue = false, expressions = [] } = {}) {
   const fail = qualityReason => { throw Object.assign(new Error('invalid_draft'), { qualityReason, words: wordCount(draft.article), paragraphs: draft.article.split(/\n\s*\n/).length, questions: draft.questions.length }); };
   const [comprehension, experience, opinion] = draft.questions;
   if (!/^(?:what|why|how|where|when|who|which)\b/i.test(comprehension) || /\b(?:you|your)\b/i.test(comprehension)
@@ -53,12 +53,11 @@ export function qualitySummary(draft, { requireDialogue = false, expressions = [
   for (let i = 0; i + 10 <= words.length; i++) { const phrase = words.slice(i, i + 10).join(' '); if (seen.has(phrase)) fail('repeated_language'); seen.add(phrase); }
   if (/\b(?:learned a valuable lesson|decided to be more intentional|be more aware of my surroundings and my responsibilities)\b/i.test(draft.article)) fail('generic_moral');
   const dialogue = /["“][^"”\n]{10,240}["”]/.test(draft.article);
-  if (requireDialogue && !dialogue) fail('narrative_dialogue_missing');
   const paragraphs = draft.article.toLowerCase().split(/\n\s*\n/);
   const hits = paragraphs.map(paragraph => expressions.filter(expression => paragraph.includes(expression.toLowerCase())).length);
   if (hits[0] > 2) fail('expressions_clustered');
   return { questionRoles: ['comprehension', 'personal_experience', 'opinion_with_reasons'], repeatedTenWordPhrases: 0,
-    narrativeDialogueRequired: requireDialogue, directDialogue: dialogue,
+    narrativeDialogueSuggested: preferDialogue, directDialogue: dialogue,
     expressionsUsed: expressions.filter(expression => draft.article.toLowerCase().includes(expression.toLowerCase())).length,
     expressionParagraphs: hits.filter(count => count > 0).length };
 }
@@ -66,7 +65,7 @@ function qualityOptions(messages) {
   for (const message of messages) {
     if (message.role !== 'user') continue;
     try { const brief = JSON.parse(message.content); if (typeof brief.focus !== 'string') continue;
-      return { requireDialogue: /personal narrative|clear sequence/i.test(brief.focus), lighter: brief.targetWords === '270–290', expressions: Array.isArray(brief.expressions) ? brief.expressions.filter(value => typeof value === 'string' && value.length < 80).slice(0, 8) : [] };
+      return { preferDialogue: /personal narrative|clear sequence/i.test(brief.focus), lighter: brief.targetWords === '270–290', expressions: Array.isArray(brief.expressions) ? brief.expressions.filter(value => typeof value === 'string' && value.length < 80).slice(0, 8) : [] };
     } catch { }
   }
   return {};
@@ -116,10 +115,10 @@ async function freePort() {
   const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port;
 }
 export function localInferenceBody(messages) {
-  const narrative = qualityOptions(messages).requireDialogue;
+  const narrative = qualityOptions(messages).preferDialogue;
   const target = writingTarget(messages);
   const transport = `\nLocal output format overrides the transport fields above: return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion. Use EXACTLY FOUR paragraphs of roughly ${target.paragraphRange} words each, target ${target.total} words total. Write natural B2–C1 English with varied sentence structures, concrete details and clear cause and effect. Avoid repeating sentences or long phrases, padding, vague moral lessons, and phrases such as "learned a valuable lesson". Weave the supplied expressions across the passage; never crowd three or four into the opening. ` +
-    (narrative ? 'For this personal narrative, develop a specific incident with a believable misunderstanding or change and a concrete resolution. Include at least one short line of actual dialogue in double quotation marks. Show feelings through actions rather than generic statements. ' : 'Follow the requested focus and genre: use specific everyday examples and reasoned comparisons when appropriate. Do not force an opinion or comparison passage into a fictional dialogue. ') +
+    (narrative ? 'For this personal narrative, develop a specific incident with a believable misunderstanding or change and a concrete resolution. A short line of natural dialogue can help when it fits the scene, but dialogue is optional. Show feelings through actions rather than generic statements. ' : 'Follow the requested focus and genre: use specific everyday examples and reasoned comparisons when appropriate. Do not force an opinion or comparison passage into a fictional dialogue. ') +
     'comprehensionQuestion asks what happened or why, answerable from the passage, without addressing the reader as you. experienceQuestion asks the reader to recall their own past experience, e.g. "Can you recall a time when ...?". opinionQuestion asks what the reader thinks and why, e.g. "Do you think ... , and why?". Make all three questions specific to the passage and end each with a question mark. They must be three different tasks, not three comprehension questions. The program joins paragraphs into article and collects the questions afterwards.';
   return { messages: messages.map(message => message.role === 'system' ? { ...message, content: message.content + transport } : message),
     stream: true, max_tokens: 2000, temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0,
@@ -173,7 +172,7 @@ export async function generateValidatedDraft(messages, infer, progress = () => {
     catch (error) {
       if (attempt !== 0 || !['invalid_draft', 'invalid_model_json'].includes(error.message)) throw error;
       const measured = Array.isArray(candidate?.paragraphs) ? wordCount(candidate.paragraphs.filter(value => typeof value === 'string').join(' ')) : 0;
-      current = [...messages, { role: 'assistant', content: JSON.stringify(candidate) }, { role: 'user', content: `Rewrite this draft once to fix quality, rather than padding it with repeated thoughts. Its article actually contains ${measured} English words; it needs 270–350, target ${target.total}. Validation issue: ${QUALITY_REASONS.has(error.qualityReason) ? error.qualityReason : 'length_or_format'}. Write four complete paragraphs of roughly ${target.paragraphRange} words each with concrete actions or relevant everyday examples. Avoid repeated language and generic moral conclusions. Use the supplied expressions across the passage. The second question must ask about the reader's own past experience; the third must ask for an opinion and reasons. Return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion.` }];
+      current = [...messages, { role: 'assistant', content: JSON.stringify(candidate) }, { role: 'user', content: `Rewrite this draft once to fix quality, rather than padding it with repeated thoughts. Prioritize the three question roles: factual comprehension, the reader's own past experience, and an opinion with reasons. Its article actually contains ${measured} English words; it needs 270–350, target ${target.total}. Validation issue: ${QUALITY_REASONS.has(error.qualityReason) ? error.qualityReason : 'length_or_format'}. Write four complete paragraphs of roughly ${target.paragraphRange} words each with concrete actions or relevant everyday examples. Avoid repeated language and generic moral conclusions. Use the supplied expressions across the passage. The second question must ask about the reader's own past experience; the third must ask for an opinion and reasons. Return title, paragraphs, comprehensionQuestion, experienceQuestion, opinionQuestion.` }];
     }
   }
   throw new Error('invalid_draft');

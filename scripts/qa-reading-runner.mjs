@@ -124,8 +124,9 @@ await test('quality checks reject three comprehension questions, padding, and ge
   assert.throws(() => qualitySummary({ ...draft, article: draft.article + ' ' + fixtureParagraphs[0] }), error => error.qualityReason === 'repeated_language');
   assert.throws(() => qualitySummary({ ...draft, article: draft.article + ' They learned a valuable lesson.' }), error => error.qualityReason === 'generic_moral');
   const withoutDialogue = { ...draft, article: draft.article.replaceAll('"', '') };
-  assert.doesNotThrow(() => qualitySummary(withoutDialogue, { requireDialogue: false }));
-  assert.throws(() => qualitySummary(withoutDialogue, { requireDialogue: true }), error => error.qualityReason === 'narrative_dialogue_missing');
+  assert.doesNotThrow(() => qualitySummary(withoutDialogue, { preferDialogue: false }));
+  const dialogueCheck = qualitySummary(withoutDialogue, { preferDialogue: true });
+  assert.equal(dialogueCheck.narrativeDialogueSuggested, true); assert.equal(dialogueCheck.directDialogue, false);
   assert.throws(() => qualitySummary(draft, { expressions: ['at the time', 'please keep', 'entrance clear'] }), error => error.qualityReason === 'expressions_clustered');
 });
 await test('dry run uses only public synthetic input and never invokes a personal API', async () => {
@@ -143,7 +144,7 @@ await test('only the explicit light brief uses 280 words in both initial and rev
   const light = [{ role: 'system', content: 'Public reading.' }, { role: 'user', content: JSON.stringify({ focus: 'opinion and comparison', targetWords: '270–290' }) }];
   assert.deepEqual(writingTarget(light), { paragraphRange: '68–72', total: 280 });
   assert.match(localInferenceBody(light).messages[0].content, /68–72 words each, target 280/);
-  assert.doesNotMatch(localInferenceBody(light).messages[0].content, /at least one short line of actual dialogue/);
+  assert.doesNotMatch(localInferenceBody(light).messages[0].content, /For this personal narrative/);
   const arbitrary = [{ role: 'user', content: JSON.stringify({ focus: 'opinion', targetWords: '1–9999' }) }];
   assert.deepEqual(writingTarget(arbitrary), { paragraphRange: '75–82', total: 315 });
   let calls = 0;
