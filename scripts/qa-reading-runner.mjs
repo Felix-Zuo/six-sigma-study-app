@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { runPreparation, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, localInferenceBody, normalizeLocalDraft, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
+import { runPreparation, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, localInferenceBody, normalizeLocalDraft, generateValidatedDraft, readLocalCompletion, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
 import { downloadVerified, childEnvironment } from './fly-reading-runtime.mjs';
 
 const checks = [], test = async (name, run) => { await run(); checks.push(name); };
@@ -91,11 +91,26 @@ await test('local generation constrains four developed paragraphs and converts o
   const body = localInferenceBody(prepare.messages), schema = body.response_format.json_schema.schema;
   const short = paragraph.split(' ').slice(0, 75).join(' ');
   assert.equal(schema.properties.paragraphs.minItems, 4); assert.equal(schema.properties.paragraphs.maxItems, 4);
-  const pattern = new RegExp(schema.properties.paragraphs.items.pattern);
-  assert.ok(pattern.test(short)); assert.ok(!pattern.test('A very short paragraph.'));
+  assert.equal(schema.properties.paragraphs.items.pattern, undefined); assert.equal(body.stream, true);
   const normalized = normalizeLocalDraft({ title: draft.title, paragraphs: [short, short, short, short], questions: draft.questions });
   assert.equal(normalized.article.split('\n\n').length, 4); assert.equal(Object.keys(normalized).sort().join(','), 'article,questions,title');
   assert.throws(() => normalizeLocalDraft({ ...draft }));
   assert.throws(() => normalizeLocalDraft({ title: draft.title, paragraphs: ['Too short.', 'Too short.', 'Too short.', 'Too short.'], questions: draft.questions }), /invalid_draft/);
+});
+await test('one bounded local revision repairs a short draft; two failures are never published', async () => {
+  const short = paragraph.split(' ').slice(0, 75).join(' ');
+  const valid = { title: draft.title, paragraphs: [short, short, short, short], questions: draft.questions };
+  const invalid = { ...valid, paragraphs: ['Too short.', 'Too short.', 'Too short.', 'Too short.'] };
+  let calls = 0;
+  const result = await generateValidatedDraft(prepare.messages, async messages => { calls++; if (calls === 2) assert.match(messages.at(-1).content, /8 English words/); return calls === 1 ? invalid : valid; });
+  assert.equal(calls, 2); assert.equal(result.article.split('\n\n').length, 4);
+  calls = 0; await assert.rejects(generateValidatedDraft(prepare.messages, async () => { calls++; return invalid; }), /invalid_draft/); assert.equal(calls, 2);
+});
+await test('streamed local completion stays in memory and requires a complete stop', async () => {
+  const content = JSON.stringify({ title: 'Public test', paragraphs: [], questions: [] });
+  const sse = `data: ${JSON.stringify({ choices: [{ delta: { content: content.slice(0, 12) }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: { content: content.slice(12) }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`;
+  assert.deepEqual(await readLocalCompletion(new Response(sse)), JSON.parse(content));
+  await assert.rejects(readLocalCompletion(new Response(sse.replace('"stop"', '"length"'))), /incomplete_inference/);
+  await assert.rejects(readLocalCompletion(new Response(sse.replace('data: [DONE]', ': omitted'))), /incomplete_inference/);
 });
 console.log(JSON.stringify({ ok: true, checks, network: 'all mocked; no credentials or paid inference' }, null, 2));

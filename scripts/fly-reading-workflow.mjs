@@ -15,6 +15,7 @@ const SAFE_ERRORS = new Set(['invalid_date', 'invalid_draft', 'invalid_brief_sta
 export function safeFailure(error) {
   const result = { ok: false, code: SAFE_ERRORS.has(error?.message) ? error.message : ['AbortError', 'TimeoutError'].includes(error?.name) ? 'deadline_exceeded' : 'unexpected_failure' };
   for (const key of ['httpStatus', 'words', 'paragraphs', 'questions']) if (Number.isSafeInteger(error?.[key]) && error[key] >= 0 && error[key] <= 1_000_000) result[key] = error[key];
+  if (['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT'].includes(error?.cause?.code)) result.networkCode = error.cause.code;
   return result;
 }
 export function validateDate(value) {
@@ -80,17 +81,14 @@ async function freePort() {
   const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port;
 }
 export function localInferenceBody(messages) {
-  // Grammar counts space-separated tokens per paragraph; the independent English-word
-  // validator below remains authoritative. This avoids relying on a small model's counting.
-  const paragraphPattern = '^[^ \\n\\r]+( [^ \\n\\r]+){69,79}$';
-  const transport = '\nLocal output format: use title, paragraphs, questions. Replace the article string with an array of EXACTLY FOUR coherent paragraphs. Each paragraph must contain 70–80 words, target 75, and end as a complete sentence. Write a developed opening scene, unfolding incident, reflection, and resolution. Do not compress the story into a summary. The program joins paragraphs into the article afterwards. Keep every other content and question requirement above.';
+  const transport = '\nLocal output format: use title, paragraphs, questions. Replace the article string with an array of EXACTLY FOUR coherent paragraphs. Each paragraph should contain 75–85 English words, about five developed sentences, and end as a complete sentence. Target 320 words total. Develop an opening scene, unfolding incident, reflection, and resolution, with concrete actions and natural details. Do not compress the story into a summary. The program joins paragraphs into the article afterwards. Keep every other content and question requirement above.';
   return { messages: messages.map(message => message.role === 'system' ? { ...message, content: message.content + transport } : message),
-    stream: false, max_tokens: 1800, temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0,
+    stream: true, max_tokens: 2000, temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0,
     presence_penalty: 1.5, reasoning_effort: 'none', chat_template_kwargs: { enable_thinking: false },
     response_format: { type: 'json_schema', json_schema: { name: 'daily_reading', strict: true, schema: {
       type: 'object', additionalProperties: false, required: ['title', 'paragraphs', 'questions'], properties: {
         title: { type: 'string' },
-        paragraphs: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'string', pattern: paragraphPattern } },
+        paragraphs: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'string' } },
         questions: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'string' } },
       },
     } } },
@@ -101,6 +99,45 @@ export function normalizeLocalDraft(value) {
     || !Array.isArray(value.paragraphs) || value.paragraphs.length !== 4
     || value.paragraphs.some(paragraph => typeof paragraph !== 'string' || /[\r\n]/.test(paragraph))) throw new Error('invalid_model_json');
   return validateDraft({ title: value.title, article: value.paragraphs.join('\n\n'), questions: value.questions });
+}
+export async function readLocalCompletion(response) {
+  if (!response.body) throw new Error('empty_response');
+  const decoder = new TextDecoder(); let pending = '', content = '', size = 0, finished = false, done = false;
+  for await (const chunk of response.body) {
+    // SSE repeats metadata for every token; keep a separate bound on the actual text below.
+    size += chunk.length; if (size > 1024 * 1024) throw new Error('response_too_large');
+    pending += decoder.decode(chunk, { stream: true });
+    for (;;) {
+      const newline = pending.indexOf('\n'); if (newline < 0) break;
+      const line = pending.slice(0, newline).trim(); pending = pending.slice(newline + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim(); if (data === '[DONE]') { done = true; break; }
+      let item; try { item = JSON.parse(data); } catch { throw new Error('invalid_response_json'); }
+      if (!Array.isArray(item.choices) || item.choices.length !== 1) throw new Error('incomplete_inference');
+      const choice = item.choices[0];
+      if (typeof choice.delta?.content === 'string') content += choice.delta.content;
+      if (content.length > 12000) throw new Error('response_too_large');
+      if (choice.finish_reason) { if (choice.finish_reason !== 'stop') throw new Error('incomplete_inference'); finished = true; }
+    }
+    if (done) break;
+  }
+  if (!done || !finished || !content) throw new Error('incomplete_inference');
+  try { return JSON.parse(content); } catch { throw new Error('invalid_model_json'); }
+}
+export async function generateValidatedDraft(messages, infer, progress = () => {}) {
+  let current = messages;
+  // At most two local CPU completions; no paid API, unbounded repair loop, or discarded drafts on disk.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    progress(attempt === 0 ? 'inference' : 'inference_revision');
+    const candidate = await infer(current);
+    try { return normalizeLocalDraft(candidate); }
+    catch (error) {
+      if (attempt !== 0 || !['invalid_draft', 'invalid_model_json'].includes(error.message)) throw error;
+      const measured = Array.isArray(candidate?.paragraphs) ? wordCount(candidate.paragraphs.filter(value => typeof value === 'string').join(' ')) : 0;
+      current = [...messages, { role: 'assistant', content: JSON.stringify(candidate) }, { role: 'user', content: `Revise this draft once. Its article actually contains ${measured} English words. It must contain 270–350 words, target 320. Write four complete paragraphs of around 80 words each, adding concrete actions, dialogue or relevant reflections when more detail is needed. Keep a coherent natural story, use only English, and keep exactly three distinct full questions ending in question marks. Return the same title, paragraphs, questions JSON format.` }];
+    }
+  }
+  throw new Error('invalid_draft');
 }
 export async function generateLocalDraft(messages, { directory, runtime, timeoutMs = 14 * 60_000, threads = 4, progress = () => {} } = {}) {
   const prepared = runtime ?? await prepareRuntime(directory, { progress });
@@ -121,16 +158,13 @@ export async function generateLocalDraft(messages, { directory, runtime, timeout
       if (healthy) break; await sleep(500);
     }
     if (!healthy) throw new Error('local_model_start_timeout');
-    progress('inference');
-    // Exactly one completion. Disable thinking explicitly and constrain only the JSON structure.
-    const response = await fetch(`${base}/v1/chat/completions`, { method: 'POST', redirect: 'error', signal: controller.signal,
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(localInferenceBody(messages)),
-    });
-    if (!response.ok) throw Object.assign(new Error('local_inference_failed'), { httpStatus: response.status });
-    const result = await boundedJson(response);
-    if (result.choices?.length !== 1 || result.choices[0].finish_reason !== 'stop' || typeof result.choices[0].message?.content !== 'string') throw new Error('incomplete_inference');
-    let draft; try { draft = JSON.parse(result.choices[0].message.content); } catch { throw new Error('invalid_model_json'); }
-    return normalizeLocalDraft(draft);
+    return await generateValidatedDraft(messages, async inferenceMessages => {
+      const response = await fetch(`${base}/v1/chat/completions`, { method: 'POST', redirect: 'error', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(localInferenceBody(inferenceMessages)),
+      });
+      if (!response.ok) throw Object.assign(new Error('local_inference_failed'), { httpStatus: response.status });
+      return readLocalCompletion(response);
+    }, progress);
   } finally { clearTimeout(deadline); controller.abort(); child.kill(); }
 }
 export async function runPreparation({ date = shanghaiDate(), request = requestWorkflowReading, generate = generateLocalDraft, directory, progress = () => {} } = {}) {
