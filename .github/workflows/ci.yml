@@ -54,6 +54,10 @@ jobs:
       - name: Personal API and assistant contracts
         run: |
           node scripts/qa-personal-api.mjs
+          node scripts/qa-daily-delivery.mjs
+          node scripts/qa-daily-report-on-demand.mjs
+          node scripts/qa-daily-reminders.mjs
+          node scripts/qa-learning-activity.mjs
           node scripts/qa-study-chat.mjs
           node scripts/qa-app-updates.mjs
           node scripts/qa-sw-navigation.mjs
@@ -143,6 +147,13 @@ jobs:
 
       - name: Personal expression cards in the reader and vocabulary review
         run: node tests/fly-view-091-phrases.browser.mjs
+
+      - name: Daily learning delivery and reading activity
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          node tests/daily-learning.browser.mjs
+          node scripts/qa-learning-activity-browser.mjs
 
       - name: Upload personal learning screenshots
         if: always()

@@ -3,9 +3,15 @@ import { flushSync } from "react-dom";
 import { App as CapacitorApp } from "@capacitor/app";
 import { MessageCircle, Library } from "lucide-react";
 import { StudyHome, StudyChat, PersonalLibraryView, MemoryManager } from "./components/PersonalWorkspace";
+import { DailyLearning, dailyLearningCancelOpenEvent, type DailyLearningRequest } from "./components/DailyLearning";
+import { parseDailyReminderLink } from "./lib/dailyReminders";
 import { CloudLibraryPanel } from "./components/CloudLibraryPanel";
 import { UpdateCenter } from "./components/UpdateCenter";
+import { DailyReminderSettings } from "./components/DailyReminderSettings";
+import { LearningActivityPanel } from "./components/LearningActivityPanel";
 import { SERVICE_URL, startPersonalLibraryAutoSync } from "./lib/personalSync";
+import { captureLearningVocabulary, reportLearningActivityError, startReadingContactTracker, vocabularyStorageReadable } from "./lib/learningActivity";
+import { startLearningActivitySync } from "./lib/learningActivitySync";
 import { checkAppRelease } from "./lib/appUpdates";
 import { listPersonalMaterials, materialToBookManifest, materialToManual, personalLibraryChangedEvent, type PersonalMaterial } from "./lib/personalLibrary";
 import { findPhraseCardAtRange, findPhraseCardRanges, type PhraseCardRange } from "./lib/phraseCards";
@@ -359,8 +365,8 @@ type PageGroup = {
 
 const defaultBookId = "six-sigma-black-belt";
 const defaultBookTitle = "六西格玛黑带教材";
-const productVersionLabel = "Beta 0.9.1";
-const productVersionId = "0.9.1-beta";
+const productVersionLabel = "Beta 0.9.2";
+const productVersionId = "0.9.2-beta";
 const githubProfileUrl = "https://github.com/Felix-Zuo";
 const catalogPath = "content/catalog.json";
 const bundledQuestionBankPath = "content/private/question-bank.private.json";
@@ -924,6 +930,9 @@ export function App() {
   const [sharedDictionary,setSharedDictionary] = useState<TermEntry[]>([]);
   const [storageWarning, setStorageWarning] = useState("");
   const [pairingCode, setPairingCode] = useState("");
+  const [dailyRequest, setDailyRequest] = useState<DailyLearningRequest | null>(null);
+  const dailyRequestSequence = useRef(0);
+  const incomingAppUrl = useRef<(url: string) => void>(() => undefined);
   const [updateAvailable, setUpdateAvailable] = useState("");
   const refreshPersonal = () => { void listPersonalMaterials().then(setPersonalMaterials).catch(error => setStorageWarning(error.message)).finally(() => setPersonalReady(true)); };
   useEffect(() => {
@@ -933,10 +942,11 @@ export function App() {
     const stopSync = startPersonalLibraryAutoSync(refreshPersonal);
     window.addEventListener(personalLibraryChangedEvent, refreshPersonal);
     window.addEventListener("fly-view-storage-error", onStorageError);
-    void checkAppRelease(SERVICE_URL).then(release => { if(release.versionCode > 901) setUpdateAvailable(release.version); }).catch(() => undefined);
-    const listener = CapacitorApp.addListener("appUrlOpen", ({url}) => { if(url.startsWith("flyview://connect")){setPairingCode(url);setView("settings");} });
-    void CapacitorApp.getLaunchUrl().then(result => { if(result?.url.startsWith("flyview://connect")){setPairingCode(result.url);setView("settings");} });
-    return () => { stopSync();window.removeEventListener(personalLibraryChangedEvent,refreshPersonal);window.removeEventListener("fly-view-storage-error",onStorageError);void listener.then(handle=>handle.remove()); };
+    void checkAppRelease(SERVICE_URL).then(release => { if(release.versionCode > 902) setUpdateAvailable(release.version); }).catch(() => undefined);
+    let disposed = false;
+    const listener = CapacitorApp.addListener("appUrlOpen", ({url}) => { if (!disposed) incomingAppUrl.current(url); }).catch(() => null);
+    void CapacitorApp.getLaunchUrl().then(result => { if (!disposed && result?.url) incomingAppUrl.current(result.url); }).catch(() => undefined);
+    return () => { disposed = true;stopSync();window.removeEventListener(personalLibraryChangedEvent,refreshPersonal);window.removeEventListener("fly-view-storage-error",onStorageError);void listener.then(handle=>handle?.remove()); };
   }, []);
   const initialPositionRef = useRef(loadReaderPosition());
   const [readerPositions, setReaderPositions] = useState<ReaderPositionMap>(() => loadReaderPositions());
@@ -1476,11 +1486,11 @@ export function App() {
         setCatalog(data);
         const savedBookId = loadInitialBookId(initialPositionRef.current.bookId);
         const nextBook = data.books.find((book) => book.bookId === savedBookId) ?? data.books[0];
-        setActiveBookId(savedBookId.startsWith("personal-") ? savedBookId : nextBook.bookId);
+        setActiveBookId(current => current.startsWith("personal-") ? current : savedBookId.startsWith("personal-") ? savedBookId : nextBook.bookId);
       })
       .catch(() => {
         setCatalog(fallbackCatalog);
-        setActiveBookId(fallbackCatalog.defaultBookId);
+        setActiveBookId(current => current.startsWith("personal-") ? current : fallbackCatalog.defaultBookId);
       });
   }, []);
 
@@ -1724,6 +1734,26 @@ export function App() {
     }
     if (persistSavedTerms(savedTerms) !== false) persistenceSnapshotsRef.current.terms = snapshot;
   }, [savedTerms]);
+
+  useEffect(() => startLearningActivitySync(), []);
+
+  useEffect(() => {
+    const observe = () => {
+      if (document.visibilityState !== "visible") return;
+      const readable = vocabularyStorageReadable() && persistenceSnapshotsRef.current.terms === JSON.stringify(savedTerms);
+      void captureLearningVocabulary(savedTerms, new Date(), readable).catch(reportLearningActivityError);
+    };
+    observe();
+    const heartbeat = window.setInterval(observe, 60000);
+    document.addEventListener("visibilitychange", observe);
+    return () => { window.clearInterval(heartbeat); document.removeEventListener("visibilitychange", observe); };
+  }, [savedTerms]);
+
+  useEffect(() => {
+    if (view !== "reader" || !manual || manual.bookId !== currentBookId) return;
+    if (personalBook && personalBook.kind !== "article") return;
+    return startReadingContactTracker({ bookId: currentBookId, version: manual.version, language });
+  }, [view, currentBookId, manual?.bookId, manual?.version, language, personalBook?.kind]);
 
   useEffect(() => {
     setContextCorrectionBundle(loadContextCorrectionBundle(currentBookId, manual?.version ?? "0.2.0"));
@@ -2147,6 +2177,8 @@ export function App() {
       returnToQuestionHome();
       return;
     }
+
+    if (view === "home" && !window.dispatchEvent(new Event(dailyLearningCancelOpenEvent, { cancelable: true }))) return;
 
     if (view !== "home" && view !== "splash") {
       setView("home");
@@ -2635,6 +2667,7 @@ export function App() {
   }
 
   function navigateTo(nextView: AppView, _source?: HTMLElement | null) {
+    if (nextView !== "home") setDailyRequest(null);
     setReaderMenuOpen(false);
     if (nextView === view) {
       window.scrollTo({ top: 0, left: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -2663,6 +2696,29 @@ export function App() {
     });
     setReaderMenuOpen(false);
   }
+
+  function openDailyMaterial(material: PersonalMaterial) {
+    if (material.deletedAt) return;
+    // Install the exact loaded record before resolving a book; otherwise a cold
+    // notification can briefly resolve the fallback textbook instead.
+    flushSync(() => {
+      setPersonalMaterials(current => [material, ...current.filter(item => item.id !== material.id)]);
+      setPersonalReady(true);
+      setLanguage(material.textEn.trim() ? "en" : "zh");
+    });
+    openBook(`personal-${material.id}`);
+  }
+
+  incomingAppUrl.current = (url) => {
+    if (url.startsWith("flyview://connect")) { setDailyRequest(null); setPairingCode(url); setView("settings"); return; }
+    const target = parseDailyReminderLink(url);
+    if (!target) return;
+    transitionCleanupRef.current?.();
+    closeOverlay(); setReaderMenuOpen(false); setImmersiveMode(false);
+    setDailyRequest({ ...target, requestId: ++dailyRequestSequence.current });
+    setView("home");
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  };
 
   function openSourceAnchor(anchor: SourceAnchor) {
     const targetBookLoaded = anchor.bookId === currentBookId && manual?.bookId === anchor.bookId;
@@ -3868,6 +3924,7 @@ export function App() {
     const recentBook = studyBooks.find(book => book.bookId === recentPosition.bookId) ?? activeBook;
     return studyShell("学习空间", "", <>
       {updateAvailable && <button className="fv-status" onClick={() => navigateTo("settings")}>新版本 {updateAvailable} 已就绪，点击查看更新 →</button>}
+      <DailyLearning materials={personalMaterials} request={dailyRequest} onRequestHandled={requestId => setDailyRequest(current => current?.requestId === requestId ? null : current)} onOpen={openDailyMaterial} onSettings={() => navigateTo("settings")}/>
       <StudyHome materials={personalMaterials} due={allDueTerms.length} completed={dailyStats.completed} goal={dailyStats.goal} streak={dailyStats.streak} bookTitle={recentBook?.title.zh ?? defaultBookTitle} onContinue={() => openBook(recentBook?.bookId ?? defaultBookId)} onNavigate={navigateTo}/>
     </>, {hideHeader:true});
   }
@@ -4720,7 +4777,9 @@ export function App() {
       "显示偏好、来源说明和本地学习数据管理。",
       <>
         <CloudLibraryPanel onChanged={refreshPersonal} initialPairingCode={pairingCode}/>
-        <UpdateCenter endpoint={SERVICE_URL} currentVersionCode={901} currentVersion="0.9.1-beta"/>
+        <DailyReminderSettings/>
+        <LearningActivityPanel/>
+        <UpdateCenter endpoint={SERVICE_URL} currentVersionCode={902} currentVersion="0.9.2-beta"/>
         <MemoryManager/>
         <section className="settingsPanel">
           <h2>显示</h2>

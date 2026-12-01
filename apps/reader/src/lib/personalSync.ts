@@ -1,7 +1,7 @@
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { clearSavedConnection, getSavedConnection, saveSavedConnection, type SavedConnection } from "./appUpdates";
-import { acknowledgeMaterialsSynced, applyRemoteMaterials, listMaterialConflicts, listPendingMaterials,
+import { acknowledgeMaterialsSynced, applyRemoteMaterials, listMaterialConflicts, listPendingMaterials, listPersonalMaterials,
   personalLibraryChangedEvent, validatePersonalMaterial, isPersonalMaterialCardEnrichment, type MaterialConflict, type PersonalMaterial } from "./personalLibrary";
 
 export const SERVICE_URL = "https://fly-view-personal.vercel.app";
@@ -16,7 +16,7 @@ export type PersonalSyncStatus = {
   conflicts?: number;
 };
 export class PersonalSyncError extends Error {
-  constructor(public readonly code: "not-connected" | "invalid-pairing" | "offline" | "timeout" | "auth" | "network" | "invalid-response" | "conflict" | "cancelled", message: string) {
+  constructor(public readonly code: "not-connected" | "invalid-pairing" | "offline" | "timeout" | "auth" | "network" | "invalid-response" | "conflict" | "cancelled" | "deleted" | "not-due", message: string) {
     super(message); this.name = "PersonalSyncError";
   }
 }
@@ -25,6 +25,7 @@ const subscribers = new Set<(value: PersonalSyncStatus) => void>();
 let inFlight: Promise<PersonalSyncResult> | undefined;
 let activeController: AbortController | undefined;
 let connectionGeneration = 0;
+const materialRequests = new Set<AbortController>();
 
 function publish(value: PersonalSyncStatus): void {
   status = { ...value };
@@ -107,6 +108,80 @@ function validatePage(data: Record<string, unknown>): { materials: PersonalMater
   catch (error) { if (error instanceof PersonalSyncError) throw error; throw new PersonalSyncError("invalid-response", "有材料未通过格式检查，本机内容已保留。"); }
 }
 
+/** Fetch one exact material without waiting for an unrelated upload or full-library pull. */
+export async function fetchPersonalMaterialById(id: string, options: { signal?: AbortSignal } = {}): Promise<PersonalMaterial | null> {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,179}$/.test(id)) throw new PersonalSyncError("invalid-response", "材料标识无效，未发起请求。");
+  const generation = connectionGeneration;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (options.signal?.aborted) abort(); else options.signal?.addEventListener("abort", abort, { once: true });
+  materialRequests.add(controller);
+  const current = () => {
+    if (controller.signal.aborted || generation !== connectionGeneration) throw new PersonalSyncError("cancelled", "本次读取已停止，本机材料仍然保留。");
+  };
+  try {
+    current();
+    const saved = await getSavedConnection();
+    current();
+    if (!saved) throw new PersonalSyncError("not-connected", "尚未连接个人空间，请先在「我的」中配对。");
+    const connection = trustedConnection(saved);
+    if (typeof navigator !== "undefined" && navigator.onLine === false) throw new PersonalSyncError("offline", "当前离线。已保存的材料仍可阅读，联网后可重试。");
+    const response = await request(connection, `/api/materials?id=${encodeURIComponent(id)}`, "GET", undefined, controller.signal);
+    current();
+    if (response.status !== 200) throw new PersonalSyncError("invalid-response", "这份材料暂时无法读取，请重试。");
+    const page = validatePage(response.data);
+    if (page.hasMore || page.cursor || page.materials.length > 1 || page.materials.some(material => material.id !== id)) {
+      throw new PersonalSyncError("invalid-response", "返回的材料与本次请求不一致，未打开其他内容。");
+    }
+    const remote = page.materials[0];
+    if (!remote) return null;
+    const applied = await applyRemoteMaterials([remote]);
+    current();
+    if (applied.conflicts.length) throw new PersonalSyncError("conflict", "这份材料存在不同版本，本机内容已保留。请到个人空间查看冲突。");
+    if (remote.deletedAt) throw new PersonalSyncError("deleted", "这份材料已移除，未重新生成。请在材料库中查看其他内容。");
+    // Opening is allowed only after the durable local copy has been read back.
+    const savedMaterial = (await listPersonalMaterials()).find(material => material.id === id);
+    current();
+    if (!savedMaterial) throw new PersonalSyncError("invalid-response", "材料尚未保存到本机，请检查存储后重试。");
+    return savedMaterial;
+  } finally {
+    materialRequests.delete(controller);
+    options.signal?.removeEventListener("abort", abort);
+  }
+}
+
+/** Call only after an explicit report-opening action and an empty exact-ID GET. */
+export async function requestDailyLearningReport(date: string, options: { signal?: AbortSignal } = {}): Promise<void> {
+  const today = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  if (date !== today || Date.now() < Date.parse(`${date}T16:30:00+08:00`)) {
+    throw new PersonalSyncError("not-due", "只能在当天北京时间 16:30 后查收并生成当日日报。");
+  }
+  const generation = connectionGeneration;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (options.signal?.aborted) abort(); else options.signal?.addEventListener("abort", abort, { once: true });
+  materialRequests.add(controller);
+  const current = () => { if (controller.signal.aborted || generation !== connectionGeneration) throw new PersonalSyncError("cancelled", "本次日报请求已停止。"); };
+  try {
+    current();
+    const saved = await getSavedConnection();
+    current();
+    if (!saved) throw new PersonalSyncError("not-connected", "请先连接个人空间，再查收日报。");
+    const connection = trustedConnection(saved);
+    if (typeof navigator !== "undefined" && navigator.onLine === false) throw new PersonalSyncError("offline", "当前离线，联网后可重试查收日报。");
+    const response = await request(connection, "/api/daily-report", "POST", { date }, controller.signal);
+    current();
+    if (response.status === 409) {
+      const code = object(response.data.error).code;
+      if (code === "material_deleted") throw new PersonalSyncError("deleted", "这份日报已移除，未重新生成。");
+      throw new PersonalSyncError("not-due", "这份日报暂不可生成，请在当天北京时间 16:30 后重试。");
+    }
+    if (response.status !== 200 || response.data.materialId !== `daily-report-${date}` || typeof response.data.created !== "boolean") {
+      throw new PersonalSyncError("invalid-response", "日报生成确认不完整，请重新查收，不会打开其他材料。");
+    }
+  } finally { materialRequests.delete(controller); options.signal?.removeEventListener("abort", abort); }
+}
+
 async function runSync(): Promise<PersonalSyncResult> {
   const generation = connectionGeneration;
   const controller = new AbortController();
@@ -187,6 +262,7 @@ export function syncPersonalLibrary(): Promise<PersonalSyncResult> {
 async function cancelRunningSync(): Promise<void> {
   connectionGeneration++;
   activeController?.abort();
+  for (const controller of materialRequests) controller.abort();
   if (inFlight) await inFlight.catch(() => undefined);
 }
 export async function connectPersonalLibrary(code: string): Promise<PersonalSyncResult> {

@@ -162,5 +162,109 @@ await test("server-preserved card fields enrich the upload acknowledgement witho
   assert(!result.conflicts.some((item) => item.id === original.id), "metadata-only acknowledgement created a conflict");
 });
 
+await test("one-material pull saves and reads exactly its requested ID without a full sync", async () => {
+  const previous = window.fetch;
+  let singleCalls = 0;
+  window.fetch = async (input, options) => {
+    const url = new URL(input); singleCalls++;
+    assert(url.origin === sync.SERVICE_URL && url.pathname === '/api/materials' && url.searchParams.get('id') === 'single-daily', 'single pull requested a different endpoint or ID');
+    assert(options.method === 'GET' && options.credentials === 'omit' && options.redirect === 'error' && options.cache === 'no-store', 'single pull lost request protections');
+    assert(options.headers.Authorization === `Bearer ${fakeToken}`, 'single pull missing bearer');
+    return json({ materials: [fixture('single-daily')], hasMore: false });
+  };
+  try {
+    const material = await sync.fetchPersonalMaterialById('single-daily');
+    assert(material.id === 'single-daily' && singleCalls === 1, 'single pull waited for or fetched other materials');
+    assert((await library.listPersonalMaterials()).some(item => item.id === material.id), 'successful read was not persisted');
+    assert(!(await library.listPendingMaterials()).some(item => item.id === material.id), 'remote material was made dirty');
+  } finally { window.fetch = previous; }
+});
+await test("single pull rejects wrong IDs, duplicate records and paginated responses before storage", async () => {
+  const previous = window.fetch;
+  try {
+    for (const payload of [
+      { materials: [fixture('wrong-single-id')], hasMore: false },
+      { materials: [fixture('single-requested'), fixture('single-requested')], hasMore: false },
+      { materials: [fixture('single-requested')], hasMore: true, cursor: 'next' }
+    ]) {
+      window.fetch = async () => json(payload);
+      let error; try { await sync.fetchPersonalMaterialById('single-requested'); } catch (reason) { error = reason; }
+      assert(error?.code === 'invalid-response', 'ambiguous single response was accepted');
+    }
+    assert(!(await library.listPersonalMaterials()).some(item => ['wrong-single-id', 'single-requested'].includes(item.id)), 'rejected single payload was saved');
+    window.fetch = async () => { throw new Error('invalid ID made a request'); };
+    let error; try { await sync.fetchPersonalMaterialById('../materials'); } catch (reason) { error = reason; }
+    assert(error?.code === 'invalid-response', 'invalid ID was not rejected before HTTP');
+  } finally { window.fetch = previous; }
+});
+await test("missing daily material is pending while a tombstone is explicitly deleted", async () => {
+  const previous = window.fetch;
+  try {
+    window.fetch = async () => json({ materials: [], hasMore: false });
+    assert(await sync.fetchPersonalMaterialById('not-yet-released') === null, 'empty exact GET was not pending');
+    window.fetch = async () => json({ materials: [fixture('single-daily', { revision: 2, deletedAt: now })], hasMore: false });
+    let error; try { await sync.fetchPersonalMaterialById('single-daily'); } catch (reason) { error = reason; }
+    assert(error?.code === 'deleted', 'deleted report could be confused with a missing report');
+    assert(!(await library.listPersonalMaterials()).some(item => item.id === 'single-daily'), 'single pull did not apply tombstone');
+  } finally { window.fetch = previous; }
+});
+await test("single pull is independent of stalled full sync and aborts on disconnect", async () => {
+  const previous = window.fetch;
+  let releaseList; let exactStarted;
+  window.fetch = async (input, options) => {
+    if (new URL(input).searchParams.has('id')) {
+      exactStarted = true;
+      if (new URL(input).searchParams.get('id') === 'independent-single') return json({ materials: [fixture('independent-single')], hasMore: false });
+      return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true }));
+    }
+    return new Promise((resolve, reject) => {
+      releaseList = () => resolve(json({ materials: [], hasMore: false }));
+      options.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+    });
+  };
+  try {
+    const full = sync.syncPersonalLibrary().catch(error => error);
+    for (let i = 0; i < 100 && !releaseList; i++) await new Promise(resolve => setTimeout(resolve, 1));
+    const single = await sync.fetchPersonalMaterialById('independent-single');
+    assert(single.id === 'independent-single' && releaseList, 'single ID was blocked by full-library work');
+    exactStarted = false;
+    const pending = sync.fetchPersonalMaterialById('cancelled-single').catch(error => error);
+    for (let i = 0; i < 100 && !exactStarted; i++) await new Promise(resolve => setTimeout(resolve, 1));
+    await sync.disconnectPersonalLibrary();
+    assert((await pending).code === 'cancelled', 'disconnect did not cancel exact pull');
+    await full;
+    assert(!(await library.listPersonalMaterials()).some(item => item.id === 'cancelled-single'), 'cancelled material appeared');
+  } finally { window.fetch = previous; }
+  let error; try { await sync.fetchPersonalMaterialById('after-disconnect'); } catch (reason) { error = reason; }
+  assert(error?.code === 'not-connected', 'single pull hid missing pairing');
+  await sync.connectPersonalLibrary(code);
+});
+await test("single request timeout and explicit report generation use guarded contracts", async () => {
+  const previous = window.fetch; const originalTimeout = window.setTimeout; const originalNow = Date.now;
+  try {
+    window.setTimeout = (callback, delay, ...args) => originalTimeout(callback, delay === 20000 ? 5 : delay, ...args);
+    window.fetch = async (_, options) => new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true }));
+    let error; try { await sync.fetchPersonalMaterialById('timeout-single'); } catch (reason) { error = reason; }
+    assert(error?.code === 'timeout', 'single request did not enforce timeout');
+    window.setTimeout = originalTimeout;
+    let posts = 0;
+    Date.now = () => Date.parse('2026-12-02T08:29:00Z');
+    window.fetch = async () => { posts++; return json({}); };
+    error = undefined; try { await sync.requestDailyLearningReport('2026-12-02'); } catch (reason) { error = reason; }
+    assert(error?.code === 'not-due' && posts === 0, 'early report generation made HTTP request');
+    Date.now = () => Date.parse('2026-12-02T08:31:00Z');
+    window.fetch = async (input, options) => {
+      posts++; assert(input === `${sync.SERVICE_URL}/api/daily-report` && options.method === 'POST', 'report endpoint incorrect');
+      assert(JSON.parse(options.body).date === '2026-12-02' && options.headers.Authorization === `Bearer ${fakeToken}`, 'report date/auth incorrect');
+      return json({ materialId: 'daily-report-2026-12-02', created: true });
+    };
+    await sync.requestDailyLearningReport('2026-12-02');
+    assert(posts === 1, 'explicit report was not one request');
+    window.fetch = async () => json({ error: { code: 'material_deleted' } }, 409);
+    error = undefined; try { await sync.requestDailyLearningReport('2026-12-02'); } catch (reason) { error = reason; }
+    assert(error?.code === 'deleted', 'report tombstone was not respected');
+  } finally { window.fetch = previous; window.setTimeout = originalTimeout; Date.now = originalNow; }
+});
+
 window.fetch = nativeFetch;
 await nativeFetch("/result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ok: results.every((item) => item.ok), tests: results }) });

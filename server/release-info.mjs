@@ -1,9 +1,9 @@
 export const releaseInfo = {
-  version: "0.9.1-beta",
-  versionCode: 901,
-  pathname: "releases/fly-view-0.9.1.apk",
+  version: "0.9.2-beta",
+  versionCode: 902,
+  pathname: "releases/fly-view-0.9.2.apk",
   notes: [
-    "点按原文中标出的表达，查看本句的意思、用法和新的双语例句。",
-    "材料库新增学习方向与细分类别，可按雅思阅读题型、口语 Part 和面试场景筛选。"
+    "首页新增每日晨读、学习日报和四周学习计划。",
+    "连接个人空间可同步阅读与复习摘要；在「我的」开启北京时间 07:30 和 16:30 的学习提醒。"
   ]
 };

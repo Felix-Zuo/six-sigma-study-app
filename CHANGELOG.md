@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.2-beta.0] - 2026-12-02
+
+- Added dated morning readings, afternoon reports and a personal learning plan to the home screen.
+- Added opt-in Android reminders on Shanghai time with links to each day's material.
+- Added private daily summaries for reading exposure and vocabulary review, including sync coverage for interpreting missing activity.
+
 ## [0.9.1-beta.0] - 2026-11-21
 
 - Tap an underlined expression in a personal lesson to read its meaning in that sentence, see when to use it and practise with a second bilingual example. Saved expressions retain this guidance in vocabulary review.

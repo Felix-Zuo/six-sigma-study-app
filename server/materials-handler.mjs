@@ -1,4 +1,5 @@
 import { createBlobObjectStore } from "./blob-material-store.mjs";
+import { released } from "./daily-delivery.mjs";
 import { createPersonalRepository } from "./personal-repository.mjs";
 import { ApiError } from "./personal-material.mjs";
 import { authenticate, errorResponse, jsonResponse, readJsonRequest, responseHeaders } from "./personal-http.mjs";
@@ -17,11 +18,13 @@ export function createMaterialsHandler({ env = process.env, storeFactory = creat
       const url = new URL(request.url);
       if (url.searchParams.has("id")) {
         const material = await repository.get(url.searchParams.get("id"));
-        return jsonResponse({ materials: material ? [material] : [], hasMore: false }, 200, headers);
+        const visible = material && (released(material) || url.searchParams.get("includeScheduled") === "1");
+        return jsonResponse({ materials: visible ? [material] : [], hasMore: false }, 200, headers);
       }
       const cursor = url.searchParams.get("cursor") || undefined;
       const limit = url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined;
-      return jsonResponse(await repository.list({ cursor, limit }), 200, headers);
+      const page = await repository.list({ cursor, limit });
+      return jsonResponse({ ...page, materials: page.materials.filter(material => released(material)) }, 200, headers);
     } catch (error) { return errorResponse(error, headers); }
   };
 }
