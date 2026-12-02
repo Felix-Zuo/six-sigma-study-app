@@ -4,6 +4,9 @@ import { flushSync } from 'react-dom';
 import { PersonalLibraryView } from '../apps/reader/src/components/PersonalWorkspace';
 import '../apps/reader/src/styles.css';
 import '../apps/reader/src/personal.css';
+import '../apps/reader/src/edition.css';
+import { applyRemoteMaterials, listPendingMaterials, listPersonalMaterials } from '../apps/reader/src/lib/personalLibrary';
+import { classifyMaterial } from '../apps/reader/src/lib/materialClassification';
 import type { PersonalMaterial } from '../apps/reader/src/lib/personalLibrary';
 
 const fixture = (id: string, title: string, category: PersonalMaterial['category'], extra = {}): PersonalMaterial => ({ id, title, category, kind: 'article', textEn: 'Could we talk about this tomorrow?', textZh: '我们明天再谈这个好吗？', summary: '读一段自然的对话，再换成自己的说法。', terms: [{ term: 'work around', meaningZh: '灵活安排', exampleEn: 'We can work around your schedule.' }], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', revision: 1, source: 'desktop', ...extra });
@@ -22,7 +25,7 @@ const fixtures = [
 ];
 const root = createRoot(document.getElementById('root')!);
 const calls: { opened: string[]; terms: string[] } = { opened: [], terms: [] };
-const render = (materials = fixtures, dark = false) => flushSync(() => root.render(<div className="appShell appFrame" data-theme={dark?'dark':'light'}><header className="appPageHeader"><span className="eyebrow">LEARNING LIBRARY</span><h1>材料库</h1></header><PersonalLibraryView materials={materials} onOpen={id=>calls.opened.push(id)} onChanged={()=>{}} onTerms={m=>calls.terms.push(m.id)}><section className="fv-book-section"><div className="fv-section-heading"><h2>系统教材</h2><span>BOOKS & RESOURCES</span></div><button className="fv-book-row" onClick={()=>calls.opened.push('system-book')}><span><strong>双语学习示例教材</strong><small>12 章 · 中英双语阅读</small></span></button></section></PersonalLibraryView></div>));
+const render = (materials = fixtures, dark = false) => flushSync(() => root.render(<div className="appShell appFrame page-library" data-theme={dark?'dark':'light'}><header className="appPageHeader"><span className="fly-wordmark-small"><img src="/icons/icon.svg" alt=""/>FLY view</span><h1>材料库</h1></header><PersonalLibraryView materials={materials} onOpen={id=>calls.opened.push(id)} onChanged={()=>{}} onTerms={m=>calls.terms.push(m.id)}><section className="fv-book-section"><div className="fv-section-heading"><h2>系统教材</h2><span>BOOKS & RESOURCES</span></div><button className="fv-book-row" onClick={()=>calls.opened.push('system-book')}><span><strong>双语学习示例教材</strong><small>12 章 · 中英双语阅读</small></span></button></section></PersonalLibraryView></div>));
 const tick = () => new Promise(resolve=>setTimeout(resolve, 25));
 const assert = (value: unknown, message: string) => { if (!value) throw new Error(message); };
 const group = (label: string) => document.querySelector(`[role="group"][aria-label="${label}"]`)!;
@@ -57,6 +60,25 @@ async function run() {
   await clickLabel('编辑 雅思阅读｜判断题：True / False / Not Given');assert(document.querySelector('[role="dialog"]'),'edit still opens');await clickLabel('关闭编辑');await clickLabel('添加材料');assert(document.querySelector('[role="dialog"]'),'add still opens');await clickLabel('关闭编辑');passed.push('existing reader, vocabulary, edit and add actions');
   render([]);await tick();assert(document.body.textContent?.includes('留下一段想学的内容'),'empty library guidance');await click('系统教材',group('材料与教材'));assert(document.querySelector('.fv-book-row'),'book accessible in empty library');passed.push('empty library retains textbooks');
   render();await tick();await click('学习材料',group('材料与教材'));await direction('雅思英语');await click('阅读',group('雅思英语分类'));
+  await click('重置筛选');
+  const source = { ...fixtures[0], terms: [{ ...fixtures[0].terms[0], sourceSentence: fixtures[0].textEn, usageTip: 'Use it in conversation.' }] };
+  await applyRemoteMaterials([source]);
+  render([source]); await tick();
+  document.querySelector<HTMLElement>('.fv-material-management summary')!.click(); await tick();
+  await click('移动到书架');
+  const select = async (label: string, value: string) => {
+    const control = [...document.querySelectorAll('label')].find(node=>node.firstChild?.textContent===label)?.querySelector('select');
+    assert(control, 'Missing select ' + label);
+    control!.value=value; control!.dispatchEvent(new Event('change',{bubbles:true})); await tick();
+  };
+  await select('目标书架','general'); await select('栏目','conversation'); await click('保存位置');
+  const moved=(await listPersonalMaterials()).find(item=>item.id===source.id)!;
+  assert(moved?.revision===2 && moved.terms[0].sourceSentence===source.textEn && moved.terms[0].usageTip===source.terms[0].usageTip,'move preserves sentence card and advances revision');
+  assert((await listPendingMaterials()).some(item=>item.id===source.id&&item.baseRevision===1),'move enters existing sync queue');
+  render([moved]); await tick();
+  assert(document.querySelector('.fv-material-meta')?.textContent?.includes('日常学习 · 日常交流'), 'saved manual shelf wins over old IELTS title');
+  passed.push('move a legacy article, retain source card and queue revision for sync');
+  render(); await tick(); await direction('雅思英语'); await click('阅读',group('雅思英语分类'));
   return passed;
 }
-(window as any).qaLibrary = { run, direction, click, group, render, fixtures, search, titles };
+(window as any).qaLibrary = { run, direction, click, group, render, fixtures, search, titles, persisted: async () => (await listPersonalMaterials()).map(item=>({id:item.id, ...classifyMaterial(item)})) };

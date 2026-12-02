@@ -30,6 +30,8 @@ final class BackgroundSyncRules {
     }
     static boolean materialReceiptMatches(JSONObject sent, JSONObject remote) throws Exception {
         JSONObject projected = new JSONObject(remote.toString());
+        // An upload queued by an earlier release may omit a shelf preserved by the server.
+        if (!sent.has("shelf")) projected.remove("shelf");
         JSONArray localTerms = sent.getJSONArray("terms"), remoteTerms = projected.getJSONArray("terms");
         if (localTerms.length() != remoteTerms.length()) return false;
         for (int i = 0; i < localTerms.length(); i++) {

@@ -141,7 +141,7 @@ try {
   await nav("我的", "settings");
   await evaluate("Array.from(document.querySelectorAll('summary')).find(e=>e.textContent.includes('备份与恢复'))?.click()");
   const doc = await cdp("DOM.getDocument");
-  const node = await cdp("DOM.querySelector", { nodeId: doc.root.nodeId, selector: "input[aria-label='选择飞阅学习备份']" });
+  const node = await cdp("DOM.querySelector", { nodeId: doc.root.nodeId, selector: "input[aria-label='选择FLY view 学习备份']" });
   assert.ok(node.nodeId, "Backup file input is available");
   await cdp("DOM.setFileInputFiles", { nodeId: node.nodeId, files: [backupPath] });
   await until("nine materials restored", () => evaluate("document.body.textContent.includes('已恢复 9 篇材料')"));

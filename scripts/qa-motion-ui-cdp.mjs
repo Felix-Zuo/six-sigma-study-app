@@ -83,8 +83,7 @@ async function main() {
         settledNaturally: settled.transitionKind === null && settled.shellOpacity === 1 && settled.shellTransform === "none",
         noHorizontalOverflow: settled.horizontalOverflow <= 1,
         // This wall-clock value also includes CDP polling, screenshot capture, and
-        // cold content preparation. Keep it as a hang guard; opacity state checks
-        // above enforce the actual 90/170 ms animation contract.
+        // cold content preparation. Keep it as a hang guard.
         conciseTiming: elapsedMs < (destination === "reader" ? 2500 : 1800)
       }
     };
@@ -93,7 +92,7 @@ async function main() {
   const routes = [];
   // 0.9 moves the library to its own route and question training to home.
   // Preserve the same transition/geometry assertions through current controls.
-  routes.push(await verifyRoute("home-to-vocabulary", () => click(".fv-home", "词本复习"), "vocab"));
+  routes.push(await verifyRoute("home-to-vocabulary", () => click(".fv-home .review-return"), "vocab"));
   routes.push(await verifyRoute("vocabulary-to-library", () => click('nav[aria-label="主导航"]', "材料"), "library"));
   routes.push(await verifyRoute("library-to-home", () => click('nav[aria-label="主导航"]', "学习"), "home"));
   routes.push(await verifyRoute("home-to-reader", () => click(".fv-continue"), "reader"));

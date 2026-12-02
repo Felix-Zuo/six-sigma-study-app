@@ -17,10 +17,17 @@ export function createMaterialsHandler({ env = process.env, storeFactory = creat
       const store = storeFactory({ env, signal });
       const repository = createPersonalRepository(store);
       if (request.method === "POST") {
-        const committed = await repository.put(await readJsonRequest(request));
+        const submission = await readJsonRequest(request);
+        const committed = await repository.put(submission);
         // Notification failure must never turn an already committed material
         // into a failed save. Repeated commits share the same delivery claims.
         await notify(committed.material, { env, storeFactory }).catch(() => undefined);
+        // Older Android workers compare the receipt against the fields they sent.
+        // The complete stored shelf is delivered on the subsequent library pull.
+        if (!submission.material.shelf && committed.material.shelf) {
+          const { shelf, ...material } = committed.material;
+          return jsonResponse({ ...committed, material }, 200, headers);
+        }
         return jsonResponse(committed, 200, headers);
       }
       const url = new URL(request.url);

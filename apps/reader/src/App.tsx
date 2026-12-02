@@ -1,3 +1,4 @@
+import { useStudyConversation } from "./components/useStudyConversation";
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { App as CapacitorApp } from "@capacitor/app";
@@ -6,7 +7,7 @@ import { WebPushSettings } from "./components/WebPushSettings";
 import { completePushHandoff } from "./lib/pushHandoff";
 import { getSavedConnection } from "./lib/appUpdates";
 import { StudyHome, StudyChat, PersonalLibraryView, MemoryManager, type LibraryBrowseState } from "./components/PersonalWorkspace";
-import { personalReadingParts, personalReadingLabel } from "./lib/personalReading";
+import { personalReadingParts, personalReadingLabel, personalReadingOutline } from "./lib/personalReading";
 import "./components/ReaderExperience.css";
 import { DailyLearning, dailyLearningCancelOpenEvent, type DailyLearningRequest } from "./components/DailyLearning";
 import { parseDailyReminderLink } from "./lib/dailyReminders";
@@ -19,7 +20,7 @@ import { SERVICE_URL, startPersonalLibraryAutoSync } from "./lib/personalSync";
 import { captureLearningVocabulary, reportLearningActivityError, startReadingContactTracker, vocabularyStorageReadable } from "./lib/learningActivity";
 import { startLearningActivitySync } from "./lib/learningActivitySync";
 import { startDailyLearningAutoSync } from "./lib/dailyLearningSync";
-import { checkAppRelease } from "./lib/appUpdates";
+import { bundledAppVersion, getAvailableAppUpdate } from "./lib/appUpdates";
 import { listPersonalMaterials, materialToBookManifest, materialToManual, personalLibraryChangedEvent, type PersonalMaterial } from "./lib/personalLibrary";
 import { findPhraseCardAtRange, findPhraseCardRanges, type PhraseCardRange } from "./lib/phraseCards";
 import { PhraseUsage } from "./components/PhraseUsage";
@@ -36,6 +37,7 @@ import {
   Home,
   KeyRound,
   Languages,
+  ListTree,
   ListChecks,
   NotebookPen,
   Play,
@@ -71,7 +73,7 @@ import {
   type SavedTerm
 } from "./lib/vocabStore";
 import { type ReviewOutcome } from "./lib/reviewScheduler";
-import { loadReaderPosition, loadReaderPositions, persistReaderPosition, type ReaderPositionMap } from "./lib/readerPositionStore";
+import { loadReaderPosition, loadReaderPositions, persistReaderPosition, type ReaderPosition, type ReaderPositionMap } from "./lib/readerPositionStore";
 import { loadSavedNotes, persistSavedNotes, type SavedNote } from "./lib/noteStore";
 import { loadSavedFavorites, persistSavedFavorites, type SavedFavorite } from "./lib/favoriteStore";
 import {
@@ -150,6 +152,7 @@ type Language = "en" | "zh";
 type ThemeMode = "light" | "dark";
 type TextScale = "standard" | "large" | "xlarge";
 type AppView = "splash" | "home" | "library" | "chat" | "reader" | "vocab" | "questions" | "notes" | "favorites" | "settings";
+const mainNavOrder: readonly AppView[] = ["home", "library", "chat", "vocab", "settings"];
 type LocalizedText = Record<Language, string>;
 type QuestionMode = "home" | "browse" | "practice" | "wrong" | "favorite" | "exam";
 type QuestionFilter = "all" | string;
@@ -341,6 +344,7 @@ type SourceAnchor = {
   sourceStart?: number;
   sourceEnd?: number;
 };
+type ReaderDestination = { bookId: string; position: ReaderPosition; source?: SourceAnchor; contents?: boolean };
 type LookupTextHandler = (
   text: string,
   page: number,
@@ -372,8 +376,8 @@ type PageGroup = {
 
 const defaultBookId = "six-sigma-black-belt";
 const defaultBookTitle = "六西格玛黑带教材";
-const productVersionLabel = "Beta 0.10.1";
-const productVersionId = "0.10.1-beta";
+const productVersionLabel = "Beta " + bundledAppVersion.version.split("-")[0];
+const productVersionId = bundledAppVersion.version;
 const githubProfileUrl = "https://github.com/Felix-Zuo";
 const catalogPath = "content/catalog.json";
 const bundledQuestionBankPath = "content/private/question-bank.private.json";
@@ -588,6 +592,24 @@ function boundedAiText(value: string, maxLength: number): string {
 function readerAnchorOffset(): number {
   const chromeHeight = document.querySelector(".readerChrome")?.getBoundingClientRect().height ?? 120;
   return chromeHeight + 10;
+}
+
+function visiblePersonalPart(reader: HTMLElement, anchor: number) {
+  const parts = reader.querySelector(".personalReadingBody")?.children;
+  if (!parts?.length || parts[0].getBoundingClientRect().top > anchor) return {};
+  if (window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2) {
+    return { partStart: Number((parts[parts.length - 1] as HTMLElement).dataset.readingPart), partRatio: 1 };
+  }
+  let first = 0;
+  let last = parts.length - 1;
+  while (first < last) {
+    const middle = Math.ceil((first + last) / 2);
+    if (parts[middle].getBoundingClientRect().top <= anchor + 1) first = middle;
+    else last = middle - 1;
+  }
+  const part = parts[first] as HTMLElement;
+  const rect = part.getBoundingClientRect();
+  return { partStart: Number(part.dataset.readingPart), partRatio: clamp((anchor - rect.top) / Math.max(1, rect.height), 0, 1) };
 }
 
 function normalizeTocQuery(value: string): string {
@@ -938,6 +960,7 @@ export function App() {
   const [browserNotice, setBrowserNotice] = useState("");
   const [pushSetupMessage, setPushSetupMessage] = useState("");
   const [settingsSection, setSettingsSection] = useState("");
+  const assistantSettingsFromChat = useRef(false);
   const [searchLibrary, setSearchLibrary] = useState(false);
   const refreshPersonal = () => { void listPersonalMaterials().then(setPersonalMaterials).catch(error => setStorageWarning(error.message)).finally(() => setPersonalReady(true)); };
   useEffect(() => {
@@ -947,8 +970,18 @@ export function App() {
     const stopSync = startPersonalLibraryAutoSync(refreshPersonal);
     window.addEventListener(personalLibraryChangedEvent, refreshPersonal);
     window.addEventListener("fly-view-storage-error", onStorageError);
-    void checkAppRelease(SERVICE_URL).then(release => { if(release.versionCode > 1000) setUpdateAvailable(release.version); }).catch(() => undefined);
     let disposed = false;
+    let lastUpdateCheck = 0;
+    const refreshRelease = () => {
+      if (document.visibilityState === "hidden" || Date.now() - lastUpdateCheck < 15 * 60_000) return;
+      lastUpdateCheck = Date.now();
+      void getAvailableAppUpdate(SERVICE_URL).then(version => {
+        if (!disposed) setUpdateAvailable(version);
+      }).catch(() => { lastUpdateCheck = 0; });
+    };
+    refreshRelease();
+    document.addEventListener("visibilitychange", refreshRelease);
+    window.addEventListener("online", refreshRelease);
     const landing = new URL(window.location.href);
     const materialId = landing.searchParams.get("pushMaterial");
     if (materialId && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,179}$/.test(materialId)) {
@@ -962,16 +995,17 @@ export function App() {
     }
     const listener = CapacitorApp.addListener("appUrlOpen", ({url}) => { if (!disposed) incomingAppUrl.current(url); }).catch(() => null);
     void CapacitorApp.getLaunchUrl().then(result => { if (!disposed && result?.url) incomingAppUrl.current(result.url); }).catch(() => undefined);
-    return () => { disposed = true;stopSync();window.removeEventListener(personalLibraryChangedEvent,refreshPersonal);window.removeEventListener("fly-view-storage-error",onStorageError);void listener.then(handle=>handle?.remove()); };
+    return () => { disposed = true;document.removeEventListener("visibilitychange", refreshRelease);window.removeEventListener("online", refreshRelease);stopSync();window.removeEventListener(personalLibraryChangedEvent,refreshPersonal);window.removeEventListener("fly-view-storage-error",onStorageError);void listener.then(handle=>handle?.remove()); };
   }, []);
   const initialPositionRef = useRef(loadReaderPosition());
   const [readerPositions, setReaderPositions] = useState<ReaderPositionMap>(() => loadReaderPositions());
   const [catalog, setCatalog] = useState<CatalogData | null>(null);
   const [activeBookId, setActiveBookId] = useState(() => loadInitialBookId(initialPositionRef.current.bookId));
   const [view, setView] = useState<AppView>(() => loadInitialView());
+  const studyConversation = useStudyConversation(view === "chat");
   useEffect(() => {
     if (view === "library" && searchLibrary) {
-      const field = document.querySelector<HTMLInputElement>('.fv-search input');
+      const field = document.querySelector<HTMLInputElement>('input[aria-label="搜索学习材料"]');
       field?.focus({ preventScroll: true });
       setSearchLibrary(false);
     }
@@ -1017,6 +1051,8 @@ export function App() {
   const [showVocab, setShowVocab] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
   const [tocQuery, setTocQuery] = useState("");
+  const [tocScope, setTocScope] = useState<"book" | "chapter">("book");
+  const [readingPartStart, setReadingPartStart] = useState(0);
   const [vocabFilter, setVocabFilter] = useState<VocabFilter>("due");
   const [studyBookFilter, setStudyBookFilter] = useState<BookFilter>("all");
   const [vocabQuery, setVocabQuery] = useState("");
@@ -1074,9 +1110,8 @@ export function App() {
   const readerRef = useRef<HTMLElement | null>(null);
   const overlayRef = useRef<OverlayName | null>(null);
   const overlayHistoryRef = useRef(false);
-  const pendingScrollSectionRef = useRef<string | null>(null);
-  const pendingScrollBlockRef = useRef<string | null>(null);
-  const pendingSourceRangeRef = useRef<{ start: number; end: number } | null>(null);
+  const readerJumpFrameRef = useRef(0);
+  const pendingReaderDestination = useRef<ReaderDestination | null>(null);
   const pendingLanguageScrollRef = useRef<PendingLanguageScroll | null>(null);
   const savedScrollLockRef = useRef(0);
   const sheetDragRef = useRef<{ startY: number; startHeight: number; currentHeight: number } | null>(null);
@@ -1088,7 +1123,7 @@ export function App() {
   const transitionOriginViewRef = useRef<AppView | null>(null);
   const nativeBackHandlerRef = useRef<(canGoBack: boolean) => void>(() => undefined);
   const lastNativeBackDispatchRef = useRef(0);
-  const readerRestoreFrameRef = useRef(0);
+  const saveReadingPositionRef = useRef<() => void>(() => {});
   const overlayPanelRef = useRef<HTMLElement | null>(null);
   const overlayReturnFocusRef = useRef<HTMLElement | null>(null);
   const chapterRailRef = useRef<HTMLElement | null>(null);
@@ -1115,6 +1150,10 @@ export function App() {
   const currentBookTitleZh = getBookTitle(activeBook, "zh");
   const lesson = manual?.chapters.find((chapter) => chapter.id === activeChapterId) ?? manual?.chapters[0];
   const activeSection = lesson?.sections.find((section) => section.id === activeSectionId) ?? lesson?.sections[0];
+  const personalParts = useMemo(() => personalBook
+    ? personalReadingParts(language === "en" ? personalBook.textEn : personalBook.textZh, personalBook.title)
+    : [], [personalBook, language]);
+  const personalOutline = useMemo(() => personalReadingOutline(personalParts), [personalParts]);
   const termIndex = useMemo(() => {
     // A gloss written for a specific sentence must not define the phrase everywhere else.
     const generalEntries = personalBook
@@ -1159,7 +1198,9 @@ export function App() {
       };
     });
   }, [termIndex]);
-  const tocResults = useMemo(() => buildTocSearchResults(manual, tocQuery), [manual, tocQuery]);
+  const tocResults = useMemo<TocSearchResult[]>(() => tocScope === "chapter" && !tocQuery.trim() && lesson
+    ? lesson.sections.map(section => ({ kind: "section", chapter: lesson, section }))
+    : buildTocSearchResults(manual, tocQuery), [manual, lesson, tocQuery, tocScope]);
   const bookSavedTerms = useMemo(
     () => savedTerms.filter((item) => item.bookId === currentBookId),
     [savedTerms, currentBookId]
@@ -1673,6 +1714,10 @@ export function App() {
 
     let cancelled = false;
     const requestedBookId = activeBook.bookId;
+    if (view === "reader" && readerRef.current && manual?.bookId === requestedBookId && !pendingReaderDestination.current) {
+      saveReadingPositionRef.current();
+      pendingReaderDestination.current = { bookId: requestedBookId, position: loadReaderPosition(requestedBookId) };
+    }
     setManualLoading(true);
     setLoadError("");
     try {
@@ -1734,29 +1779,19 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeBook, personalReady]);
+  }, [activeBook?.bookId, activeBook?.contentPath, personalBook?.revision, personalBook?.updatedAt, personalReady]);
 
   useEffect(() => {
-    if (view !== "reader" || !manual || manual.bookId !== currentBookId) {
-      return;
-    }
-    const savedPosition = loadReaderPosition(currentBookId);
-    const targetSectionId = savedPosition.sectionId || activeSectionId;
-    const firstFrame = window.requestAnimationFrame(() => {
-      const secondFrame = window.requestAnimationFrame(() => {
-        if (typeof savedPosition.scrollY === "number" && savedPosition.chapterId === activeChapterId) {
-          window.scrollTo({ top: Math.max(0, savedPosition.scrollY) });
-          return;
-        }
-        document.querySelector(`[data-section-id="${targetSectionId}"]`)?.scrollIntoView({ block: "start" });
-      });
-      readerRestoreFrameRef.current = secondFrame;
+    const destination = pendingReaderDestination.current;
+    if (view !== "reader" || manualLoading || !readerRef.current || manual?.bookId !== destination?.bookId || !destination) return;
+    const frame = requestAnimationFrame(() => {
+      if (destination !== pendingReaderDestination.current || !readerRef.current) return;
+      placeReaderDestination(readerRef.current, destination);
+      pendingReaderDestination.current = null;
+      if (destination.contents) openToc();
     });
-    readerRestoreFrameRef.current = firstFrame;
-    return () => {
-      window.cancelAnimationFrame(readerRestoreFrameRef.current);
-    };
-  }, [currentBookId, manual?.bookId, view]);
+    return () => cancelAnimationFrame(frame);
+  }, [view, manualLoading, currentBookId, manual]);
 
   useEffect(() => {
     const snapshot = JSON.stringify(savedTerms);
@@ -1982,67 +2017,41 @@ export function App() {
   }, [flashReviewActive, flashReviewIndex, flashReviewStage]);
 
   useEffect(() => {
-    if (view !== "reader" || !activeChapterId || !activeSectionId || manual?.bookId !== currentBookId) {
-      return;
-    }
-    const nextPosition = {
-      bookId: currentBookId,
-      bookTitle: currentBookTitleZh,
-      chapterId: activeChapterId,
-      sectionId: activeSectionId,
-      blockId: activeBlockId || undefined,
-      page: currentPage,
-      language,
-      scrollY: window.scrollY
-    };
-    persistReaderPosition(nextPosition);
-    setReaderPositions((positions) => ({
-      ...positions,
-      [currentBookId]: {
-        ...positions[currentBookId],
-        ...nextPosition,
-        updatedAt: new Date().toISOString()
-      }
-    }));
-  }, [activeBlockId, activeChapterId, activeSectionId, currentBookId, currentPage, language, manual?.bookId]);
-
-  useEffect(() => {
-    if (view !== "reader" || !activeChapterId || !activeSectionId || manual?.bookId !== currentBookId) {
-      return;
-    }
+    const reader = readerRef.current;
+    if (view !== "reader" || !reader || !activeChapterId || !activeSectionId || manual?.bookId !== currentBookId) return;
     let timer: number | undefined;
-
-    function saveScrollPosition() {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const nextPosition = {
-          bookId: currentBookId,
-          bookTitle: currentBookTitleZh,
-          chapterId: activeChapterId,
-          sectionId: activeSectionId,
-          blockId: activeBlockId || undefined,
-          page: currentPage,
-          language,
-          scrollY: window.scrollY
-        };
-        persistReaderPosition(nextPosition);
-        setReaderPositions((positions) => ({
-          ...positions,
-          [currentBookId]: {
-            ...positions[currentBookId],
-            ...nextPosition,
-            updatedAt: new Date().toISOString()
-          }
-        }));
-      }, 180);
+    function savePosition() {
+      if (!reader?.isConnected || document.body.style.position === "fixed" || document.documentElement.dataset.transitionKind) return;
+      const { partStart, partRatio } = personalBook ? visiblePersonalPart(reader, readerAnchorOffset()) : {};
+      const nextPosition = {
+        bookId: currentBookId, bookTitle: currentBookTitleZh,
+        chapterId: activeChapterId, sectionId: activeSectionId, blockId: activeBlockId || undefined,
+        page: currentPage, language, scrollY: window.scrollY, partStart, partRatio
+      };
+      if (personalBook) setReadingPartStart(partStart ?? 0);
+      persistReaderPosition(nextPosition);
+      setReaderPositions(positions => ({ ...positions, [currentBookId]: { ...nextPosition, updatedAt: new Date().toISOString() } }));
     }
-
-    window.addEventListener("scroll", saveScrollPosition, { passive: true });
-    return () => {
+    function scheduleSave() {
       window.clearTimeout(timer);
-      window.removeEventListener("scroll", saveScrollPosition);
+      timer = window.setTimeout(savePosition, 140);
+    }
+    function onVisibility() {
+      if (document.visibilityState === "hidden") savePosition();
+    }
+    saveReadingPositionRef.current = savePosition;
+    scheduleSave();
+    window.addEventListener("scroll", scheduleSave, { passive: true });
+    window.addEventListener("pagehide", savePosition);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      saveReadingPositionRef.current = () => {};
+      window.clearTimeout(timer);
+      window.removeEventListener("scroll", scheduleSave);
+      window.removeEventListener("pagehide", savePosition);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [activeBlockId, activeChapterId, activeSectionId, currentBookId, currentPage, language, manual?.bookId, view]);
+  }, [activeBlockId, activeChapterId, activeSectionId, currentBookId, currentBookTitleZh, currentPage, language, manual?.bookId, personalBook, view]);
 
   useEffect(() => {
     overlayRef.current = activeLookup
@@ -2175,6 +2184,10 @@ export function App() {
   nativeBackHandlerRef.current = (canGoBack) => {
     const editorClose = document.querySelector<HTMLButtonElement>('.fv-dialog [aria-label="关闭编辑"]');
     if (editorClose) { editorClose.click(); return; }
+    if (view === "chat" && document.activeElement instanceof HTMLTextAreaElement) {
+      document.activeElement.blur();
+      return;
+    }
     const transitionKind = document.documentElement.dataset.transitionKind;
     if (transitionKind) {
       const originView = transitionOriginViewRef.current;
@@ -2201,6 +2214,10 @@ export function App() {
     }
 
     if (view === "reader") { returnFromReader(); return; }
+    if (view === "settings" && assistantSettingsFromChat.current) {
+      navigateTo("chat");
+      return;
+    }
 
     if (view === "vocab" && flashReviewActive) {
       setFlashReviewActive(false);
@@ -2426,45 +2443,6 @@ export function App() {
   }
 
   useEffect(() => {
-    const sectionId = pendingScrollSectionRef.current;
-    if (!sectionId || !lesson) {
-      return;
-    }
-
-    const handle = window.requestAnimationFrame(() => {
-      const blockId = pendingScrollBlockRef.current;
-      const node =
-        blockId
-          ? document.querySelector(`[data-section-id="${sectionId}"] [data-block-id="${blockId}"]`)
-          : document.querySelector(`[data-section-id="${sectionId}"]`);
-      if (node) {
-        const top = window.scrollY + node.getBoundingClientRect().top - readerAnchorOffset() + 28;
-        window.scrollTo({ top: Math.max(0, top) });
-        if (blockId) {
-          setHighlightBlockId(blockId);
-          window.setTimeout(() => setHighlightBlockId(""), 2600);
-        }
-        const sourceRange = pendingSourceRangeRef.current;
-        if (sourceRange && node instanceof HTMLElement) {
-          const tokens = [...node.querySelectorAll<HTMLElement>(".wordToken[data-source-start][data-source-end]")]
-            .filter((token) => {
-              const start = Number(token.dataset.sourceStart);
-              const end = Number(token.dataset.sourceEnd);
-              return Number.isFinite(start) && Number.isFinite(end) && start < sourceRange.end && end > sourceRange.start;
-            });
-          tokens.forEach((token) => token.classList.add("sourceTermHighlight"));
-          tokens[0]?.scrollIntoView({ block: "center", inline: "nearest" });
-          window.setTimeout(() => tokens.forEach((token) => token.classList.remove("sourceTermHighlight")), 2600);
-        }
-        pendingScrollSectionRef.current = null;
-        pendingScrollBlockRef.current = null;
-        pendingSourceRangeRef.current = null;
-      }
-    });
-    return () => window.cancelAnimationFrame(handle);
-  }, [lesson, activeSectionId]);
-
-  useEffect(() => {
     function handleSelectionChange() {
       const selection = window.getSelection();
       const rawText = selection?.toString() ?? "";
@@ -2525,6 +2503,7 @@ export function App() {
     update: () => void,
     options: {
       prepareDestination?: () => void | Promise<void>;
+      direction?: number;
     } = {}
   ) {
     transitionCleanupRef.current?.();
@@ -2553,6 +2532,7 @@ export function App() {
       if (transitionOwnerRef.current === owner) {
         delete root.dataset.transitionKind;
         transitionOriginViewRef.current = null;
+        if (document.querySelector('[data-app-view="reader"]')) requestAnimationFrame(() => saveReadingPositionRef.current());
       }
       if (transitionCleanupRef.current === clearTransitionState) {
         transitionCleanupRef.current = null;
@@ -2621,52 +2601,30 @@ export function App() {
 
     if (kind === "navigation") {
       let cancelled = false;
-      let sourceFade: Animation | undefined;
       let targetFade: Animation | undefined;
-      let sourceShell = document.querySelector<HTMLElement>(".appShell");
-      let targetShell: HTMLElement | null = null;
       const cleanupNavigation = () => {
         if (cancelled) return;
         cancelled = true;
-        sourceFade?.cancel();
         targetFade?.cancel();
-        if (transitionOwnerRef.current === owner) {
-          sourceShell?.style.removeProperty("opacity");
-          sourceShell?.style.removeProperty("transform");
-          targetShell?.style.removeProperty("opacity");
-          targetShell?.style.removeProperty("transform");
-        }
         if (transitionCleanupRef.current === cleanupNavigation) {
           transitionCleanupRef.current = null;
         }
         clearTransitionState();
       };
       transitionCleanupRef.current = cleanupNavigation;
+      commit();
       void (async () => {
-        sourceFade = sourceShell?.animate(
-          [{ opacity: 1 }, { opacity: 0 }],
-          { duration: 90, easing: "ease-out", fill: "forwards" }
-        );
-        if (sourceFade) await sourceFade.finished.catch(() => undefined);
-        if (cancelled || transitionOwnerRef.current !== owner) return;
-        commit();
-        targetShell = document.querySelector<HTMLElement>(".appShell");
-        if (targetShell) {
-          targetShell.style.opacity = "0";
-        }
         await prepareDestination();
-        sourceFade?.cancel();
-        await nextTransitionTask();
         if (cancelled || transitionOwnerRef.current !== owner) return;
-        targetFade = targetShell?.animate(
-          [{ opacity: 0 }, { opacity: 1 }],
-          { duration: 170, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" }
+        const content = document.querySelector<HTMLElement>(".appShell > .appPageContent, .appShell .readerPanel");
+        const from = options.direction
+          ? `translateX(${Math.sign(options.direction) * 14}px)`
+          : "translateY(9px)";
+        targetFade = content?.animate(
+          [{ opacity: .58, transform: from }, { opacity: 1, transform: "none" }],
+          { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
         );
         if (targetFade) await targetFade.finished.catch(() => undefined);
-        if (!cancelled && transitionOwnerRef.current === owner) {
-          targetShell?.style.removeProperty("opacity");
-          targetShell?.style.removeProperty("transform");
-        }
       })().catch(() => undefined).finally(cleanupNavigation);
       return;
     }
@@ -2679,33 +2637,43 @@ export function App() {
     return new Promise((resolve) => window.setTimeout(resolve, delay));
   }
 
-  async function prepareReaderDestination(bookId: string) {
+  async function awaitReaderDestination(destination: ReaderDestination) {
+    // The transition may finish while a slow textbook loads. The mounted reader still applies its destination.
     const deadline = performance.now() + 2000;
-    let shell: HTMLElement | null = null;
-    while (performance.now() < deadline) {
-      shell = document.querySelector<HTMLElement>('[data-app-view="reader"]');
-      if (shell?.dataset.bookId === bookId && shell.querySelector(".readerPanel")) {
-        break;
-      }
-      await nextTransitionTask(16);
-    }
+    while (pendingReaderDestination.current === destination && performance.now() < deadline) await nextTransitionTask(16);
+  }
 
-    // Let React effects settle before restoring the saved reading position.
-    await nextTransitionTask();
-    void shell?.offsetHeight;
-    const savedPosition = loadReaderPosition(bookId);
-    if (typeof savedPosition.scrollY === "number") {
+  function placeReaderDestination(shell: HTMLElement, destination: ReaderDestination) {
+    const { position: savedPosition, source } = destination;
+    const part = savedPosition.partStart === undefined ? null
+      : shell.querySelector<HTMLElement>(`[data-reading-part="${savedPosition.partStart}"]`);
+    if (source) {
+      const section = shell.querySelector<HTMLElement>(`[data-section-id="${CSS.escape(source.sectionId)}"]`);
+      const block = source.blockId ? section?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(source.blockId)}"]`) : null;
+      const tokens = source.sourceStart === undefined || source.sourceEnd === undefined ? []
+        : Array.from(block?.querySelectorAll<HTMLElement>(".wordToken[data-source-start]") ?? [])
+          .filter(token => Number(token.dataset.sourceStart) < source.sourceEnd! && Number(token.dataset.sourceEnd) > source.sourceStart!);
+      if (tokens.length) {
+        tokens.forEach(token => token.classList.add("sourceTermHighlight"));
+        tokens[0].scrollIntoView({ block: "center", inline: "nearest" });
+        window.setTimeout(() => tokens.forEach(token => token.classList.remove("sourceTermHighlight")), 2600);
+      } else if (block || section) {
+        window.scrollTo({ top: window.scrollY + (block || section)!.getBoundingClientRect().top - readerAnchorOffset(), behavior: "instant" });
+      }
+    } else if (part) {
+      const rect = part.getBoundingClientRect();
+      window.scrollTo({ top: window.scrollY + rect.top + rect.height * (savedPosition.partRatio ?? 0) - readerAnchorOffset(), behavior: "instant" });
+    } else if (typeof savedPosition.scrollY === "number") {
       window.scrollTo({ top: Math.max(0, savedPosition.scrollY), left: 0, behavior: "instant" });
     } else if (savedPosition.sectionId) {
       document.querySelector(`[data-section-id="${savedPosition.sectionId}"]`)?.scrollIntoView({ block: "start" });
     } else {
       window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     }
-    void document.documentElement.offsetHeight;
-    await nextTransitionTask();
   }
 
   function navigateTo(nextView: AppView, _source?: HTMLElement | null) {
+    if (nextView !== "settings") assistantSettingsFromChat.current = false;
     if (nextView !== "home") setDailyRequest(null);
     setReaderMenuOpen(false);
     if (nextView === view) {
@@ -2715,7 +2683,8 @@ export function App() {
     runSpatialTransition("navigation", () => {
       setView(nextView);
       window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-    });
+    }, { direction: mainNavOrder.includes(view) && mainNavOrder.includes(nextView)
+      ? mainNavOrder.indexOf(nextView) - mainNavOrder.indexOf(view) : 0 });
   }
 
   function openVocabCollection(filter: VocabCollectionFilter, term?: SavedTerm) {
@@ -2726,25 +2695,36 @@ export function App() {
     window.requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "auto" }));
   }
 
-  function openBook(bookId: string, _source?: HTMLElement | null) {
-    rememberReaderOrigin(bookId);
+  function openBook(bookId: string, source?: HTMLElement | null, withContents = false) {
+    rememberReaderOrigin(bookId, source);
+    const savedPosition = loadReaderPosition(bookId);
+    const destination = { bookId, position: savedPosition, contents: withContents };
+    pendingReaderDestination.current = destination;
+    setReadingPartStart(savedPosition.partStart ?? 0);
     runSpatialTransition("navigation", () => {
       setActiveBookId(bookId);
       setView("reader");
     }, {
-      prepareDestination: () => prepareReaderDestination(bookId)
+      prepareDestination: () => awaitReaderDestination(destination)
     });
     setReaderMenuOpen(false);
   }
 
-  function rememberReaderOrigin(bookId: string) {
+  function openBookContents(bookId: string, source?: HTMLElement | null) {
+    openBook(bookId, source, true);
+  }
+
+  function rememberReaderOrigin(bookId: string, source?: HTMLElement | null) {
     if (view === "reader") return;
+    const originAttribute = source?.dataset.bookContents === bookId ? "data-book-contents" : "data-open-book";
     readerOriginRef.current = { view, scrollY: window.scrollY,
-      focusSelector: view === "library" ? `[data-open-book="${CSS.escape(bookId)}"]` : undefined };
+      focusSelector: view === "library" ? `[${originAttribute}="${CSS.escape(bookId)}"]` : undefined };
   }
 
   function returnFromReader() {
     const origin = readerOriginRef.current;
+    cancelAnimationFrame(readerJumpFrameRef.current);
+    saveReadingPositionRef.current();
     setReaderMenuOpen(false);
     setImmersiveMode(false);
     runSpatialTransition("navigation", () => setView(origin.view), {
@@ -2809,31 +2789,30 @@ export function App() {
   function openSourceAnchor(anchor: SourceAnchor) {
     rememberReaderOrigin(anchor.bookId);
     const targetBookLoaded = anchor.bookId === currentBookId && manual?.bookId === anchor.bookId;
-    persistReaderPosition({
-      bookId: anchor.bookId,
-      chapterId: anchor.chapterId,
-      sectionId: anchor.sectionId,
-      blockId: anchor.blockId,
-      page: anchor.page,
-      language: anchor.language ?? language,
-      scrollY: 0
-    });
+    const target: ReaderPosition = {
+      bookId: anchor.bookId, chapterId: anchor.chapterId, sectionId: anchor.sectionId,
+      blockId: anchor.blockId, page: anchor.page, language: anchor.language ?? language,
+      scrollY: 0, partStart: undefined, partRatio: undefined
+    };
+    persistReaderPosition(target);
     setReaderPositions(loadReaderPositions());
+    const destination = { bookId: anchor.bookId, position: target, source: anchor };
+    pendingReaderDestination.current = destination;
     runSpatialTransition("navigation", () => {
       setActiveBookId(anchor.bookId);
+      if (targetBookLoaded) {
+        const chapterId = anchor.chapterId ?? manual?.chapters.find(chapter => chapter.sections.some(section => section.id === anchor.sectionId))?.id;
+        if (chapterId) setActiveChapterId(chapterId);
+        setActiveSectionId(anchor.sectionId);
+        setActiveBlockId(anchor.blockId ?? "");
+        setCurrentPage(anchor.page ?? 1);
+        if (anchor.language) setLanguage(anchor.language);
+      }
       setView("reader");
     }, {
-      prepareDestination: () => prepareReaderDestination(anchor.bookId)
+      prepareDestination: () => awaitReaderDestination(destination)
     });
     setReaderMenuOpen(false);
-    pendingScrollSectionRef.current = anchor.sectionId;
-    pendingScrollBlockRef.current = anchor.blockId ?? null;
-    pendingSourceRangeRef.current = anchor.sourceStart === undefined || anchor.sourceEnd === undefined
-      ? null
-      : { start: anchor.sourceStart, end: anchor.sourceEnd };
-    if (targetBookLoaded) {
-      selectSource(anchor.sectionId, anchor.blockId, anchor.page);
-    }
   }
 
   function progressForBook(book: BookManifest): { page?: number; percent: number; label: string } {
@@ -3944,6 +3923,9 @@ export function App() {
     ];
     return (
       <nav className="mainNav" aria-label="主导航">
+        {mainNavOrder.includes(view) && <div aria-hidden="true" className="mainNavTrack">
+          <span style={{ transform: `translateX(${mainNavOrder.indexOf(view) * 100}%)` }} />
+        </div>}
         {items.map((item) => (
           <button
             key={item.view}
@@ -4007,12 +3989,17 @@ export function App() {
   }
 
   if (view === "home") {
-    const recentPosition = loadReaderPosition();
-    const recentBook = studyBooks.find(book => book.bookId === recentPosition.bookId) ?? activeBook;
+    const positions = loadReaderPositions();
+    const recentBook = studyBooks.filter(book => positions[book.bookId]?.updatedAt)
+      .sort((a, b) => (positions[b.bookId].updatedAt ?? "").localeCompare(positions[a.bookId].updatedAt ?? ""))[0] ?? activeBook;
+    const recentPosition = recentBook ? positions[recentBook.bookId] : undefined;
+    const hasPosition = Boolean(recentPosition?.updatedAt);
+    const personal = recentBook?.bookId.startsWith("personal-");
+    const lastPage = !personal && recentPosition?.page ? `第 ${recentPosition.page} 页` : "";
     return studyShell("学习空间", "", <>
       <header className="fly-masthead">
         <h1><img src="/icons/icon.svg" width="41" height="41" alt=""/><span>FLY <i>view</i></span></h1>
-        <button type="button" className="masthead-library" onClick={() => { setSearchLibrary(true); navigateTo("library"); }} aria-label="在材料库中查找"><Search size={21}/></button>
+        <button type="button" className="masthead-library" onClick={() => { setLibraryBrowseState(undefined); setSearchLibrary(true); navigateTo("library"); }} aria-label="在材料库中查找"><Search size={21}/></button>
       </header>
       {browserNotice && <div className="fly-arrival" role="status">
         <span>个人空间有一份新材料。</span>
@@ -4020,16 +4007,32 @@ export function App() {
         <button type="button" onClick={() => setBrowserNotice("")} aria-label="关闭材料通知">×</button>
       </div>}
       {updateAvailable && <button className="fv-status" onClick={openUpdateCenter}>新版本 {updateAvailable} 已就绪，点击查看更新 →</button>}
-      <DailyLearning materials={personalMaterials} request={dailyRequest} onRequestHandled={requestId => setDailyRequest(current => current?.requestId === requestId ? null : current)} onOpen={openDailyMaterial} onSettings={() => navigateTo("settings")}/>
-      <StudyHome due={allDueTerms.length} completed={dailyStats.completed} goal={dailyStats.goal} bookTitle={recentBook?.title.zh ?? defaultBookTitle} onContinue={() => openBook(recentBook?.bookId ?? defaultBookId)} onNavigate={navigateTo}/>
+      <DailyLearning materials={personalMaterials} request={dailyRequest} onRequestHandled={requestId => setDailyRequest(current => current?.requestId === requestId ? null : current)} onOpen={openDailyMaterial} onSettings={() => navigateTo("settings")}>
+      <StudyHome due={allDueTerms.length} completed={dailyStats.completed} goal={dailyStats.goal} bookTitle={recentBook?.title.zh ?? defaultBookTitle} pageLabel={lastPage} hasPosition={hasPosition} onContinue={() => openBook(recentBook?.bookId ?? defaultBookId)} onNavigate={navigateTo}/>
+      </DailyLearning>
     </>, {hideHeader:true});
   }
   if (view === "library") {
-    return studyShell("材料库", "", <PersonalLibraryView materials={personalMaterials} onOpen={openBook} onChanged={refreshPersonal} onTerms={addMaterialTerms} browseState={libraryBrowseState} onBrowseStateChange={setLibraryBrowseState}>
-      <section className="fv-book-section"><div className="fv-section-heading"><h2>系统教材</h2><span>完整书目</span></div>{(catalog ?? fallbackCatalog).books.map(book => <button key={book.bookId} className="fv-book-row" data-open-book={book.bookId} onClick={() => openBook(book.bookId)}><BookOpen size={24}/><span><strong>{book.title.zh}</strong><small>{book.chapterCount} 章 · 中英双语阅读</small></span><ArrowRight size={18}/></button>)}</section>
+    return studyShell("材料库", "", <PersonalLibraryView materials={personalMaterials} positions={readerPositions} onCollect={()=>navigateTo('chat')} onOpen={openBook} onChanged={refreshPersonal} onTerms={addMaterialTerms} browseState={libraryBrowseState} onBrowseStateChange={setLibraryBrowseState}>
+      <section className="fv-book-section" aria-label="教材书目">
+        {(catalog ?? fallbackCatalog).books.map(book => <article className="fv-bound-book" key={book.bookId}>
+          <button className="fv-book-row" data-open-book={book.bookId} onClick={() => openBook(book.bookId)}>
+            <span className="fv-book-jacket" aria-hidden="true"><BookOpen size={25}/></span>
+            <span className="fv-book-info"><small>{book.chapterCount} 章 · 双语教材</small><strong>{book.title.zh}</strong>
+              {book.title.en && <em lang="en">{book.title.en}</em>}
+              {readerPositions[book.bookId]?.page && <small>接着读 · 第 {readerPositions[book.bookId].page} 页</small>}
+            </span><ArrowRight size={18}/>
+          </button>
+          <button className="fv-book-contents" data-book-contents={book.bookId} aria-label={book.title.zh+'章节目录'} onClick={event => openBookContents(book.bookId, event.currentTarget)}>章节目录 <ArrowRight size={14}/></button>
+        </article>)}
+      </section>
     </PersonalLibraryView>);
   }
-  if (view === "chat") return studyShell("学习助教", "", <StudyChat materials={personalMaterials} onChanged={refreshPersonal} onOpen={openBook} onTerms={addMaterialTerms} onSettings={() => { setSettingsSection("assistant-settings"); navigateTo("settings"); }}/>);
+  if (view === "chat") return studyShell("学习助教", "", <StudyChat conversation={studyConversation} materials={personalMaterials} onChanged={refreshPersonal} onOpen={openBook} onTerms={addMaterialTerms} onSettings={() => {
+    assistantSettingsFromChat.current = true;
+    setSettingsSection("assistant-settings");
+    navigateTo("settings");
+  }}/>);
 
   if (view === "vocab") {
     if (flashReviewActive) {
@@ -4364,7 +4367,7 @@ export function App() {
                           </div>
                         )}
                         <div className="studyItemActions">
-                          <button onClick={() => item.sourceType === "question" ? openQuestionAnchor(item.sourceQuestionId) : openSourceAnchor(item)}>
+                          <button onClick={() => item.sourceType === "question" ? openQuestionAnchor(item.sourceQuestionId) : openSourceAnchor({ ...item, language: "en" })}>
                             {item.sourceType === "question" ? "回到题目" : "回到原文"}
                           </button>
                         </div>
@@ -4879,7 +4882,7 @@ export function App() {
         <details className="fly-settings-disclosure">
           <summary>学习记录同步</summary><LearningActivityPanel/>
         </details>
-        <UpdateCenter endpoint={SERVICE_URL} currentVersionCode={1001} currentVersion="0.10.1-beta"/>
+        <UpdateCenter endpoint={SERVICE_URL}/>
 
         <section className="settingsPanel">
           <h2>显示</h2>
@@ -4896,6 +4899,7 @@ export function App() {
           </div>
         </section>
         <details className="fly-settings-disclosure" id="assistant-settings"><summary>助教与学习记忆</summary>
+          {assistantSettingsFromChat.current && <button type="button" className="fv-return-chat" onClick={() => navigateTo("chat")}><ArrowLeft size={16}/>返回学习对话</button>}
           <MemoryManager/><section className="settingsPanel aiSettingsPanel">
           <div className="settingsTitleRow">
             <div>
@@ -4977,7 +4981,7 @@ export function App() {
     );
   }
 
-  if (manualLoading || !manual || !lesson || !activeSection) {
+  if (manualLoading || !manual || manual.bookId !== currentBookId || !lesson || !activeSection) {
     return (
       <main
         className="appShell"
@@ -5095,6 +5099,8 @@ export function App() {
 
   function ensureOverlayHistory() {
     if (!overlayHistoryRef.current && !overlayRef.current) {
+      // Closing a sheet restores its own scroll lock; browser restoration races a contents jump.
+      window.history.scrollRestoration = "manual";
       window.history.pushState({ sixSigmaOverlay: true }, "", window.location.href);
       overlayHistoryRef.current = true;
     }
@@ -5126,6 +5132,8 @@ export function App() {
 
   function openToc() {
     setReaderMenuOpen(false);
+    setTocQuery("");
+    setTocScope("book");
     ensureOverlayHistory();
     setActiveLookup(null);
     setActiveAiAssist(null);
@@ -5133,6 +5141,20 @@ export function App() {
     setShowNotes(false);
     setSheetHeightVh(78);
     setShowToc(true);
+  }
+
+  function goToReadingPart(start: number) {
+    closeOverlayForJump();
+    requestAnimationFrame(() => {
+      const part = readerRef.current?.querySelector<HTMLElement>(`[data-reading-part="${start}"]`);
+      if (!part) return;
+      window.scrollTo({ top: window.scrollY + part.getBoundingClientRect().top - readerAnchorOffset(), behavior: "instant" });
+      part.focus({ preventScroll: true });
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        part.animate([{ backgroundColor: "var(--accent-soft)" }, { backgroundColor: "transparent" }], { duration: 640 });
+      }
+      saveReadingPositionRef.current();
+    });
   }
 
   function openVocab() {
@@ -5189,8 +5211,6 @@ export function App() {
     if (!nextLesson || !nextSection) {
       return;
     }
-    pendingScrollSectionRef.current = nextSection.id;
-    pendingScrollBlockRef.current = null;
     setActiveChapterId(nextLesson.id);
     setActiveSectionId(nextSection.id);
     setCurrentPage(nextSection.page);
@@ -5198,23 +5218,23 @@ export function App() {
     scrollToBlock(nextSection.id);
   }
 
-  function scrollToBlock(sectionId: string, blockId?: string) {
-    function attemptScroll() {
-      const selector = blockId
-        ? `[data-section-id="${sectionId}"] [data-block-id="${blockId}"]`
-        : `[data-section-id="${sectionId}"]`;
-      const node = document.querySelector<HTMLElement>(selector);
-      if (!node) {
-        return;
-      }
-      const top = window.scrollY + node.getBoundingClientRect().top - readerAnchorOffset() + 28;
-      window.scrollTo({ top: Math.max(0, top) });
-      if (blockId) {
-        setHighlightBlockId(blockId);
-        window.setTimeout(() => setHighlightBlockId(""), 2600);
+  function scrollToBlock(sectionId: string, blockId?: string, page?: number) {
+    cancelAnimationFrame(readerJumpFrameRef.current);
+    function locate() {
+      const section = readerRef.current?.querySelector<HTMLElement>(`[data-section-id="${CSS.escape(sectionId)}"]`);
+      if (!section) return;
+      const block = blockId ? section.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(blockId)}"]`) : null;
+      const target = block ?? (page ? section.querySelector<HTMLElement>(`[data-page="${page}"]`) : null) ?? section;
+      window.scrollTo({ top: Math.max(0, window.scrollY + target.getBoundingClientRect().top - readerAnchorOffset()), behavior: "instant" });
+      if (block) {
+        setHighlightBlockId(blockId!);
+        window.setTimeout(() => setHighlightBlockId(current => current === blockId ? "" : current), 1500);
       }
     }
-    [80, 260, 620].forEach((delay) => window.setTimeout(attemptScroll, delay));
+    // After the chapter commits and the contents sheet releases the page lock.
+    readerJumpFrameRef.current = requestAnimationFrame(() => {
+      readerJumpFrameRef.current = requestAnimationFrame(locate);
+    });
   }
 
   function selectSource(sectionId: string, blockId?: string, page?: number) {
@@ -5225,13 +5245,11 @@ export function App() {
     if (!nextLesson || !nextSection) {
       return;
     }
-    pendingScrollSectionRef.current = sectionId;
-    pendingScrollBlockRef.current = blockId ?? null;
     setActiveChapterId(nextLesson.id);
     setActiveSectionId(sectionId);
     setCurrentPage(page ?? nextSection.page);
     closeOverlayForJump();
-    scrollToBlock(sectionId, blockId);
+    scrollToBlock(sectionId, blockId, page);
   }
 
   function updateTextScale(direction: -1 | 1) {
@@ -5822,11 +5840,11 @@ export function App() {
     ].filter(Boolean).join(" ");
     if (personalBook && block.kind === "paragraph" && block.text) {
       return <div key={block.id} className={`personalReadingBody ${blockClassName}`} data-block-id={block.id} data-page={blockPage}>
-        {personalReadingParts(block.text, personalBook.title).map((part, index) => {
+        {personalParts.map((part, index) => {
           const content = renderText(part.text, blockPage, section.id, block.id, block.id === keyboardLookupBlockId && index === 0, block.text, part.start);
           return part.kind === "heading"
-            ? <h2 key={part.start} className="personalReadingPart">{content}</h2>
-            : <p key={part.start} className={`personalReadingPart${part.kind === "question" ? " personalReadingQuestion" : part.kind === "list" ? " personalReadingList" : ""}`}>{content}</p>;
+            ? <h2 key={part.start} tabIndex={-1} data-reading-part={part.start} className="personalReadingPart">{content}</h2>
+            : <p key={part.start} tabIndex={-1} data-reading-part={part.start} className={`personalReadingPart${part.kind === "question" ? " personalReadingQuestion" : part.kind === "list" ? " personalReadingList" : ""}`}>{content}</p>;
         })}
       </div>;
     }
@@ -5921,6 +5939,8 @@ export function App() {
   }
 
   const readerBackLabel = ({ home: "学习首页", library: "材料库", chat: "学习对话", vocab: "词本", notes: "笔记", favorites: "阅读收藏", questions: "题库", settings: "我的" } as Partial<Record<AppView, string>>)[readerOriginRef.current.view] ?? "材料库";
+  const outlineIndex = Math.max(0, personalOutline.findIndex((_, index) => !personalOutline[index + 1] || personalOutline[index + 1].start > readingPartStart));
+  const activeEntry = personalOutline[outlineIndex];
   return (
     <main
       className={[
@@ -5942,8 +5962,8 @@ export function App() {
           <div className="readerToolbar">
           <button className="readerBack" data-reader-back aria-label={`返回${readerBackLabel}`} onClick={returnFromReader}><ArrowLeft size={19}/><span>{readerBackLabel}</span></button>
           <div className="headerActions">
-            {!personalBook && <button className="tocButton" onClick={openToc} aria-label="打开目录">
-              目录
+            {(!personalBook || personalOutline.length > 1) && <button className="tocButton" onClick={openToc} aria-label="打开目录" aria-haspopup="dialog">
+              <ListTree size={16} aria-hidden="true"/> 目录
             </button>}
             {(!personalBook || (personalBook.textEn.trim() && personalBook.textZh.trim())) && <button
               className="modeButton"
@@ -5986,6 +6006,11 @@ export function App() {
           </div>
         </header>
 
+        {personalBook && personalOutline.length > 1 && activeEntry && <div className="readerFolio" aria-label="阅读位置">
+          <span>{activeEntry.detail === "小节" ? activeEntry.title : activeEntry.detail}</span>
+          <div className="readerFolioTrack" aria-hidden="true"><i style={{ transform: `scaleX(${(outlineIndex + 1) / personalOutline.length})` }} /></div>
+          <span>{outlineIndex + 1} / {personalOutline.length}</span>
+        </div>}
         {!personalBook && <details className="readerProgressDetails" onToggle={event => { if (event.currentTarget.open) requestAnimationFrame(centerActivePageInRail); }}><summary>第 {currentLesson.chapter} 章 · 第 {currentPage} 页 <span>页码与进度</span></summary>
         <div className="progressSummary" aria-label="阅读进度">
           <div>
@@ -6023,7 +6048,7 @@ export function App() {
           <p className="readerDocumentType">{personalBook ? personalReadingLabel(personalBook.kind) : `第 ${currentLesson.chapter} 章 · 教材阅读`}</p>
           <h1 lang={/[\u3400-\u9fff]/.test(currentLesson.title[language]) ? "zh" : "en"}>{currentLesson.title[language]}</h1>
           <p className="readerDocumentMeta">{personalBook
-            ? personalBook.kind === "memo" ? "按小节阅读，随时回看。" : `${language === "en" ? "英文原文" : "中文参考"}${personalBook.terms.length ? ` · ${personalBook.terms.length} 个重点表达` : ""}`
+            ? [language === "en" ? "英文原文" : personalBook.kind === "memo" ? "中文" : "中文参考", personalBook.terms.length ? `${personalBook.terms.length} 个重点表达` : null].filter(Boolean).join(" · ")
             : currentBookTitleZh}</p>
         </header>
         {currentLesson.sections.map((section) => (
@@ -6106,13 +6131,21 @@ export function App() {
             {sheetHandle()}
             <div className="sheetHeader">
               <div>
-                <p className="eyebrow">manual contents</p>
-                <h2>目录</h2>
+                <h2>{personalBook ? personalBook.kind === "memo" ? "小节目录" : "文章目录" : "教材目录"}</h2>
+                <p className="readerOutlineSubtitle">{personalBook?.title ?? currentBookTitleZh}</p>
               </div>
               <button className="closeButton" onClick={closeOverlayFromControl}>关闭</button>
             </div>
           </div>
           <div className="sheetScrollBody tocList" data-sheet-scroll-body>
+            {personalBook ? <nav className="readerOutlineList" aria-label="段落与小节">
+              {personalOutline.map((entry, index) => <button key={entry.start} className="readerOutlineRow"
+                aria-current={index === outlineIndex ? "location" : undefined} onClick={() => goToReadingPart(entry.start)}>
+                <span className="readerOutlineIndex">{String(index + 1).padStart(2, "0")}</span>
+                <span><small>{entry.detail}</small><strong>{entry.title}</strong></span>
+                <ArrowRight size={16} aria-hidden="true"/>
+              </button>)}
+            </nav> : <>
             <div className="tocSearch">
               <input
                 type="search"
@@ -6127,6 +6160,10 @@ export function App() {
                 </button>
               )}
             </div>
+            {!tocQuery.trim() && <div className="readerTocScope" role="group" aria-label="目录范围">
+              <button aria-pressed={tocScope === "book"} onClick={() => setTocScope("book")}>全书章节</button>
+              <button aria-pressed={tocScope === "chapter"} onClick={() => setTocScope("chapter")}>本章小节</button>
+            </div>}
             {tocResults.length === 0 ? (
               <p className="tocEmpty">没有匹配的章节或页码。</p>
             ) : (
@@ -6149,6 +6186,7 @@ export function App() {
                           : result.chapter.id
                     }
                     className={isActive ? "tocItem active" : "tocItem"}
+                    aria-current={isActive ? "location" : undefined}
                     onClick={() => {
                       if (isPage) {
                         selectSource(result.section.id, result.blockId, result.page);
@@ -6171,17 +6209,17 @@ export function App() {
                     <strong>
                       {isPage || isSection ? result.section.title[language] : result.chapter.title[language]}
                     </strong>
-                    <small>
+                    {!(tocScope === "chapter" && !tocQuery.trim()) && <small>
                       {isPage
                         ? `Ch. ${result.chapter.chapter}`
                         : isSection
                           ? `Ch. ${result.chapter.chapter}`
                           : `p. ${result.chapter.pageStart}-${result.chapter.pageEnd}`}
-                    </small>
+                    </small>}
                   </button>
                 );
               })
-            )}
+            )}</>}
           </div>
         </section>
       )}

@@ -124,15 +124,22 @@ export function classifyMaterial(material: PersonalMaterial): MaterialClassifica
   const title = normalizeMaterialSearch(`${material.title} ${material.id.replace(/[-_]/g, ' ')}`);
   // The broad legacy “general” category may contain imported exam/interview lessons.
   // Explicit categories otherwise win, even if an article mentions another field.
-  if (direction === 'general') {
+  if (direction === 'general' && !material.shelf) {
     if (/雅思|\bielts\b/.test(title)) direction = 'ielts';
     else if (/求职|面试|\bjob interview\b|\binterview (?:speaking|practice|questions|answers)\b/.test(title)) direction = 'interview';
     else if (/职场|工作沟通|\bworkplace\b|\bbusiness english\b/.test(title)) direction = 'work';
   }
-  const sections = inferSections(material, direction);
+  const placement = material.shelf;
+  const manualSection = materialSections[direction].find(option => option.id === placement?.section);
+  const sections = manualSection ? [manualSection.id] : inferSections(material, direction);
   const topics: string[] = [];
   if (direction === 'ielts') {
     for (const section of sections.filter(value => value === 'reading' || value === 'speaking')) {
+      const manualTopic = manualSection && materialTopics[section]?.find(option => option.id === placement?.topic);
+      if (manualTopic) {
+        topics.push(`${section}:${manualTopic.id}`);
+        continue;
+      }
       let found: string[] = [];
       for (const source of [material.title, material.id.replace(/[-_]/g, ' '), material.summary, `${material.textEn}\n${material.textZh}`]) {
         found = section === 'reading' ? matchingRules(normalizeMaterialSearch(source), readingRules) : speakingParts(source);

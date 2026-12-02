@@ -9,6 +9,8 @@ export type ReaderPosition = {
   page?: number;
   language?: "en" | "zh";
   scrollY?: number;
+  partStart?: number;
+  partRatio?: number;
   updatedAt?: string;
 };
 
@@ -28,6 +30,8 @@ function normalizePosition(position: ReaderPosition, fallbackBookId = defaultBoo
     page: typeof position.page === "number" && Number.isFinite(position.page) ? position.page : undefined,
     language: position.language === "zh" ? "zh" : position.language === "en" ? "en" : undefined,
     scrollY: typeof position.scrollY === "number" && Number.isFinite(position.scrollY) ? position.scrollY : undefined,
+    partStart: Number.isSafeInteger(position.partStart) && position.partStart! >= 0 ? position.partStart : undefined,
+    partRatio: typeof position.partRatio === "number" && Number.isFinite(position.partRatio) ? Math.max(0, Math.min(1, position.partRatio)) : undefined,
     updatedAt: typeof position.updatedAt === "string" ? position.updatedAt : undefined
   };
 }
@@ -62,9 +66,7 @@ export function loadReaderPositions(): ReaderPositionMap {
 
 export function loadReaderPosition(bookId?: string): ReaderPosition {
   const positions = loadReaderPositions();
-  if (bookId && positions[bookId]) {
-    return positions[bookId];
-  }
+  if (bookId) return positions[bookId] ?? {};
   const values = Object.values(positions);
   return values.sort((a, b) => Date.parse(b.updatedAt ?? "") - Date.parse(a.updatedAt ?? ""))[0] ?? {};
 }

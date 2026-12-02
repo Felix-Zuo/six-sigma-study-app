@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
+export const bundledAppVersion = { version: "0.11.0-beta", versionCode: 1100 };
 export const MAX_UPDATE_BYTES = 512 * 1024 * 1024;
 
 export type AppRelease = {
@@ -158,6 +159,16 @@ export async function checkAppRelease(baseUrl: string): Promise<AppRelease> {
 }
 
 export const getNativeUpdateStatus = () => NativeAppUpdater.getStatus();
+
+export async function getAvailableAppUpdate(endpoint: string): Promise<string> {
+  const [release, installedCode] = await Promise.all([
+    checkAppRelease(endpoint),
+    isAndroidUpdater()
+      ? getNativeUpdateStatus().then(status => status.versionCode).catch(() => bundledAppVersion.versionCode)
+      : Promise.resolve(bundledAppVersion.versionCode)
+  ]);
+  return release.versionCode > installedCode ? release.version : "";
+}
 export const cancelAppDownload = () => NativeAppUpdater.cancelDownload();
 export const installAppUpdate = () => NativeAppUpdater.installUpdate();
 

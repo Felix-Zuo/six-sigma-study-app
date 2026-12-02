@@ -14,6 +14,8 @@ export type PersonalMaterial = {
   id: string;
   title: string;
   category: "interview" | "ielts" | "work" | "general";
+  /** Manual placement within the category. Omission keeps legacy automatic classification. */
+  shelf?: { section: string; topic: string };
   kind: "article" | "expression" | "memo";
   textEn: string;
   textZh: string;
@@ -109,6 +111,10 @@ export function validatePersonalMaterial(value: unknown): PersonalMaterial {
   return {
     id: identifier(item.id), title: string(item.title, "标题", 500, false),
     category: choice(item.category, ["interview", "ielts", "work", "general"], "分类"),
+    ...(item.shelf === undefined ? {} : { shelf: {
+      section: string(record(item.shelf).section, "书架栏目", 40, false),
+      topic: string(record(item.shelf).topic, "书架细分", 40, false)
+    } }),
     kind: choice(item.kind, ["article", "expression", "memo"], "素材类型"),
     textEn, textZh,
     terms: item.terms.map((entry) => {
@@ -146,6 +152,7 @@ export function isPersonalMaterialCardEnrichment(local: PersonalMaterial, remote
     for (const field of personalTermCardFields) if (local.terms[index][field] === undefined) delete copy[field];
     return copy;
   }) };
+  if (!local.shelf) delete projected.shelf;
   return same(local, projected);
 }
 

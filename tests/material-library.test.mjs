@@ -9,10 +9,15 @@ import { build } from 'esbuild';
 
 const browserPath = [process.env.CHROME_PATH, 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].filter(Boolean).find(fs.existsSync);
 if (!browserPath) throw new Error('Set CHROME_PATH to a Chromium executable.');
-const compiled = await build({ entryPoints: ['tests/material-library.browser.tsx'], bundle: true, write: false, outdir: 'unused', platform: 'browser', format: 'esm', jsx: 'automatic', target: 'es2022', define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.woff2': 'dataurl', '.woff': 'dataurl' } });
+const compiled = await build({ entryPoints: ['tests/material-library.browser.tsx'], bundle: true, write: false, outdir: 'unused', platform: 'browser', format: 'esm', jsx: 'automatic', target: 'es2022', define: { 'process.env.NODE_ENV': '"production"' }, external: ['/fonts/*','/covers/*'], loader: { '.woff2': 'dataurl', '.woff': 'dataurl' } });
 const js = compiled.outputFiles.find(file=>file.path.endsWith('.js')).text;
 const css = compiled.outputFiles.find(file=>file.path.endsWith('.css')).text;
-const server = http.createServer((req,res)=>{res.setHeader('Content-Type',req.url==='/app.js'?'text/javascript':req.url==='/app.css'?'text/css':'text/html');res.end(req.url==='/app.js'?js:req.url==='/app.css'?css:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fly View library QA</title><link rel="stylesheet" href="/app.css"><div id="root"></div><script type="module" src="/app.js"></script>');});
+const server = http.createServer((req,res)=>{
+  if (/^\/(?:covers\/(?:flight|fold|cloth|tide)\.webp|fonts\/Spectral-(?:Regular|SemiBold)\.ttf|icons\/icon\.svg)$/.test(req.url)) {
+    res.setHeader('Content-Type', req.url.endsWith('.webp')?'image/webp':req.url.endsWith('.ttf')?'font/ttf':'image/svg+xml');
+    res.end(fs.readFileSync(path.join('apps/reader/public',req.url))); return;
+  }
+  res.setHeader('Content-Type',req.url==='/app.js'?'text/javascript':req.url==='/app.css'?'text/css':'text/html');res.end(req.url==='/app.js'?js:req.url==='/app.css'?css:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fly View library QA</title><link rel="stylesheet" href="/app.css"><div id="root"></div><script type="module" src="/app.js"></script>');});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'fly-view-library-qa-'));
 const screenshots=path.resolve(process.env.QA_SCREENSHOT_DIR??path.join(os.tmpdir(),'fly-view-library-screenshots'));
@@ -44,6 +49,15 @@ try {
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await evaluate('window.qaLibrary.render(window.qaLibrary.fixtures,true)');await delay(60);
   const dark=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(screenshots,'library-reading-dark.png'),Buffer.from(dark.data,'base64'));
+  await send('Page.reload'); for(let i=0;i<100;i++){if(await evaluate('Boolean(window.qaLibrary)'))break;await delay(60);}
+  const persisted=await evaluate('window.qaLibrary.persisted()');
+  if(!persisted.some(item=>item.id==='a'&&item.direction==='general'&&item.sections.includes('conversation')))throw new Error('Saved shelf was lost on reload');
+  for (const width of [390,320]) {
+    await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true});await delay(100);
+    const geometry=await evaluate('({width:innerWidth, doc:document.documentElement.scrollWidth, cards:[...document.querySelectorAll(".fv-shelf-cover")].map(el=>el.getBoundingClientRect().height)})');
+    if(geometry.doc>geometry.width||geometry.cards.length!==4||geometry.cards.some(height=>height<44))throw Error(JSON.stringify(geometry));
+    const image=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(screenshots,'shelves-'+width+'.png'),Buffer.from(image.data,'base64'));
+  }
   console.log(JSON.stringify({ok:true,checks,widths:[320,390,768],screenshots},null,2));
 } finally {
   ws?.close();browser.kill();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));

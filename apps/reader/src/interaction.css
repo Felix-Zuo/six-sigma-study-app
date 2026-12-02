@@ -1,0 +1,111 @@
+/* Keep the dock independent of the changing page. Its track follows the same
+   five columns and safe-area padding as the navigation buttons. */
+.appShell.appFrame .mainNav {
+  isolation: isolate;
+  gap: 0;
+  padding-block: 2px calc(3px + env(safe-area-inset-bottom));
+  padding-inline: calc(8px + env(safe-area-inset-left)) calc(8px + env(safe-area-inset-right));
+  overflow: visible;
+}
+.mainNavTrack {
+  position: absolute;
+  inset: 7px calc(8px + env(safe-area-inset-right)) auto calc(8px + env(safe-area-inset-left));
+  height: 29px;
+  pointer-events: none;
+}
+.mainNavTrack > span {
+  display: grid;
+  width: 20%;
+  height: 100%;
+  place-items: center;
+  transition: transform 300ms cubic-bezier(.22, 1, .36, 1);
+}
+.mainNavTrack > span::before {
+  content: "";
+  height: 100%;
+  width: min(45px, 78%);
+  border-radius: 13px;
+  background: var(--accent-soft);
+}
+.appShell.appFrame .mainNavItem {
+  min-height: 57px;
+  padding: 8px 2px 6px;
+  gap: 3px;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.appShell.appFrame .mainNavItem::before { display: none; }
+.appShell.appFrame .mainNavItem svg {
+  transition: transform 170ms ease, stroke-width 170ms ease;
+}
+.appShell.appFrame .mainNavItem.active svg { stroke-width: 2.2; }
+.appShell.appFrame .mainNavItem:active svg { transform: translateY(1px) scale(.91); }
+.appShell.appFrame .mainNavItem:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 10px;
+}
+html[data-transition-kind="navigation"] .appShell { overflow-x: clip; }
+
+.appFrame.page-chat {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: calc(69px + env(safe-area-inset-bottom));
+}
+.appFrame.page-chat > .appPageHeader { flex: none; }
+.appFrame.page-chat .appPageContent, .appFrame.page-chat .fv-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.appFrame.page-chat .fv-chat { gap: 8px; position: relative; }
+.appFrame.page-chat .fv-chat-context { justify-content: space-between; flex-shrink: 0; }
+.appFrame.page-chat .fv-chat-settings {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 44px; background: transparent; border: 0; padding: 4px;
+  color: var(--accent-strong); font-size: 13px;
+}
+.appFrame.page-chat .fv-chat-messages {
+  min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 14px;
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px 3px 10px;
+}
+.appFrame.page-chat .fv-chat-messages > * { flex-shrink: 0; }
+.appFrame.page-chat .fv-message { align-self: flex-start; max-width: min(94%, 72ch); }
+.appFrame.page-chat .fv-message-user { align-self: flex-end; }
+.appFrame.page-chat .fv-prompt-grid button { min-height: 44px; }
+.appFrame.page-chat .fv-composer {
+  position: static; flex: none; padding: 8px 10px; border-radius: 16px;
+  box-shadow: 0 3px 14px color-mix(in srgb, var(--heading) 6%, transparent);
+}
+.appFrame.page-chat .fv-composer:focus-within { border-color: var(--accent); }
+.appFrame.page-chat .fv-composer textarea {
+  display: block; min-height: 52px; max-height: 17dvh; resize: none; padding: 5px 3px; line-height: 1.5;
+}
+.appFrame.page-chat .fv-compose-modes { gap: 4px; }
+.appFrame.page-chat .fv-compose-modes button { min-height: 44px; }
+.appFrame.page-chat .fv-latest-message {
+  align-self: center; border: 1px solid var(--border); min-height: 44px; padding: 5px 16px;
+  border-radius: 22px; color: var(--accent-strong); background: var(--surface); font-size: 13px;
+}
+.appFrame.page-chat .fv-error { line-height: 1.5; }
+.appFrame .fv-return-chat {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px;
+  background: transparent; border: 0; padding: 4px; color: var(--accent-strong);
+}
+@media (max-height: 540px) {
+  .appFrame.page-chat { padding-top: calc(4px + env(safe-area-inset-top)); }
+  .appFrame.page-chat > .appPageHeader { display: none; }
+  .appFrame.page-chat .fv-chat { gap: 3px; }
+  .appFrame.page-chat .fv-composer textarea { min-height: 36px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mainNavTrack > span, .appShell.appFrame .mainNavItem,
+  .appShell.appFrame .mainNavItem svg { transition: none; }
+  .appShell.appFrame .mainNavItem:active,
+  .appShell.appFrame .mainNavItem:active svg { transform: none; }
+}

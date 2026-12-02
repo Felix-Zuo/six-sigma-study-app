@@ -45,6 +45,10 @@ export function validatePersonalMaterial(value) {
   return {
     id: identifier(item.id), title: text(item.title, 500, true),
     category: choice(item.category, ["interview", "ielts", "work", "general"]),
+    ...(item.shelf === undefined ? {} : { shelf: {
+      section: text(object(item.shelf).section, 40, true),
+      topic: text(object(item.shelf).topic, 40, true)
+    } }),
     kind: choice(item.kind, ["article", "expression", "memo"]), textEn, textZh,
     terms: item.terms.map((value) => {
       const term = object(value);
@@ -79,7 +83,9 @@ export function preserveApplicableTermCards(incoming, base) {
   }
   const source = normalizedSource(incoming.textEn);
   const oldSource = normalizedSource(base.textEn);
-  return { ...incoming, terms: incoming.terms.map((term, index) => {
+  // Older clients omit the shelf. Keep it on edits within the same category.
+  const shelf = incoming.shelf ?? (incoming.category === base.category ? base.shelf : undefined);
+  return { ...incoming, ...(shelf ? { shelf } : {}), terms: incoming.terms.map((term, index) => {
     const matches = byIdentity.get(termIdentity(term)) ?? [];
     const previous = unchangedOrder ? base.terms[index] : matches.length === 1 ? matches[0] : undefined;
     if (!previous) return term;

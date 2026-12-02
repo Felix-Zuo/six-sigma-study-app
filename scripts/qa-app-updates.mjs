@@ -11,12 +11,16 @@ const module = { exports: {} };
 const session = new Map();
 let platform = "web";
 let backupSaved = true;
+let installedCode = 901;
 const nativeBackupCalls = [];
 const require = createRequire(import.meta.url);
 const context = {
   exports: module.exports, module, URL, AbortSignal, TextEncoder,
   require(name) {
-    if (name === "@capacitor/core") return { Capacitor: { getPlatform: () => platform, isNativePlatform: () => platform !== "web" }, registerPlugin: () => ({ exportBackup: async options => { nativeBackupCalls.push(options); return { saved: backupSaved }; } }) };
+    if (name === "@capacitor/core") return { Capacitor: { getPlatform: () => platform, isNativePlatform: () => platform !== "web" }, registerPlugin: () => ({
+      getStatus: async () => ({ versionCode: installedCode }),
+      getRelease: async () => ({ responseJson: JSON.stringify(valid) }),
+      exportBackup: async options => { nativeBackupCalls.push(options); return { saved: backupSaved }; } }) };
     return require(name);
   },
   window: { sessionStorage: { getItem: key => session.get(key) ?? null, setItem: (key, value) => session.set(key, value), removeItem: key => session.delete(key) } }
@@ -51,7 +55,13 @@ assert.equal(requests.at(-1).options.headers.Authorization, undefined);
 await assert.rejects(api.saveSavedConnection({ ...connection, endpoint: "http://example.com" }));
 await assert.rejects(api.saveSavedConnection({ ...connection, token: "has spaces in a token" }));
 await assert.rejects(api.exportNativeLearningBackup({ json: "{}", fileName: "backup.json" }));
+assert.equal(await api.getAvailableAppUpdate(endpoint), "");
 platform = "android";
+assert.equal(await api.getAvailableAppUpdate(endpoint), "", "installed version does not advertise itself");
+installedCode = 900;
+assert.equal(await api.getAvailableAppUpdate(endpoint), valid.version, "the next native version is offered");
+installedCode = 902;
+assert.equal(await api.getAvailableAppUpdate(endpoint), "", "older releases never trigger an update");
 assert.equal((await api.exportNativeLearningBackup({ json: '{"note":"学习"}', fileName: "学习备份.json" })).saved, true);
 backupSaved = false;
 assert.equal((await api.exportNativeLearningBackup({ json: "{}", fileName: "backup.json" })).saved, false);

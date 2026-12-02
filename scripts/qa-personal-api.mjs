@@ -167,7 +167,7 @@ assert.deepEqual(validatePersonalMaterial(tombstone), client.exports.validatePer
 // Older clients round-trip only the three original term fields. The server must
 // preserve valid card data, and retry against the same immutable base every time.
 const richTerm = { ...first.terms[0], sourceSentence: first.textEn, contextMeaning: "这里指待检样品", usageTip: "check 后接需要核对的对象", exampleZh: "请检查样品。" };
-const rich = { ...fixture("expression-card"), terms: [richTerm] };
+const rich = { ...fixture("expression-card"), shelf: { section: "meetings", topic: "auto" }, terms: [richTerm] };
 assert.deepEqual(validatePersonalMaterial(rich), client.exports.validatePersonalMaterial(rich));
 for (const [field, max] of [["sourceSentence", 5000], ["contextMeaning", 2000], ["usageTip", 5000], ["exampleZh", 5000]]) {
   for (const bad of [123, null, "a".repeat(max + 1)]) {
@@ -180,9 +180,17 @@ const cardMock = mockBlob();
 const cards = createPersonalRepository(createBlobObjectStore({ sdk: cardMock.sdk, env }));
 await cards.put({ material: rich, baseRevision: 0 });
 const legacy = { ...rich, revision: 2, title: "旧版修改标题", terms: [{ term: richTerm.term, meaningZh: richTerm.meaningZh, exampleEn: richTerm.exampleEn }] };
+delete legacy.shelf;
 const acceptedLegacy = await cards.put({ material: legacy, baseRevision: 1 });
+assert.deepEqual(acceptedLegacy.material.shelf, rich.shelf, "An older client edit discarded manual filing");
 assert.deepEqual(acceptedLegacy.material.terms, rich.terms, "Legacy update erased applicable card fields");
 assert.deepEqual(acceptedLegacy.material.title, legacy.title);
+const legacyHandler = createMaterialsHandler({ env, storeFactory: () => createBlobObjectStore({ sdk: cardMock.sdk, env }), notify: async () => {} });
+const legacyReceipt = await legacyHandler(request("POST", { material: legacy, baseRevision: 1 }));
+assert.equal(legacyReceipt.status, 200);
+assert.equal((await legacyReceipt.json()).material.shelf, undefined, "Older Android workers need a compatible receipt");
+const pulledShelf = await legacyHandler(request("GET", undefined, "?id=" + rich.id));
+assert.deepEqual((await pulledShelf.json()).materials[0].shelf, rich.shelf, "A library pull must include the complete shelf");
 assert.equal(client.exports.isPersonalMaterialCardEnrichment(legacy, acceptedLegacy.material), true);
 const third = { ...acceptedLegacy.material, revision: 3, terms: [{ ...richTerm, usageTip: "新版用法提示" }] };
 await cards.put({ material: third, baseRevision: 2 });
@@ -209,7 +217,7 @@ assert.equal((await createReleaseHandler({ env, manifest: { ...manifest, apkUrl:
 let downloadReads = 0; let emitted = 0;
 const apkSize = 6 * 1024 * 1024;
 const downloadHandler = createDownloadHandler({ env, getBlob: async (pathname, options) => {
-  downloadReads++; assert.equal(pathname, "releases/fly-view-0.10.1.apk"); assert.equal(options.access, "private");
+  downloadReads++; assert.equal(pathname, "releases/fly-view-0.11.0.apk"); assert.equal(options.access, "private");
   return { statusCode: 200, blob: { size: apkSize }, stream: new ReadableStream({ pull(controller) {
     if (emitted >= apkSize) { controller.close(); return; }
     const chunk = new Uint8Array(Math.min(65536, apkSize - emitted)); emitted += chunk.byteLength; controller.enqueue(chunk);

@@ -5,6 +5,7 @@ import { App } from "./App";
 import "./styles.css";
 import "./personal.css";
 import "./edition.css";
+import "./interaction.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -5,6 +5,9 @@ const bundle = await build({ entryPoints: ['apps/reader/src/lib/materialClassifi
 const { classifyMaterial, materialClassificationLabel, materialMatchesFilter, materialSearchText, materialMatchesSearch } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const material = (extra = {}) => ({ id: 'arbitrary-user-id', title: 'Saved lesson', category: 'general', kind: 'article', textEn: '', textZh: '', summary: '', terms: [], ...extra });
 const cases = [
+  ['file to daily despite an IELTS title', {title: 'IELTS Speaking Part 3', category: 'general', shelf: {section:'conversation', topic:'auto'}}, 'general', 'conversation'],
+  ['manual exam section and part', {title: '雅思阅读：判断题', category:'ielts', shelf:{section:'speaking', topic:'part2'}}, 'ielts', 'speaking', 'speaking:part2'],
+  ['manual shelf with automatic section', {title: 'IELTS Reading', category:'general', shelf:{section:'auto',topic:'auto'}}, 'general', 'reading'],
   ['legacy exam article inferred from title', { title: '雅思阅读｜判断题' }, 'ielts', 'reading', 'reading:judgment'],
   ['new ID needs no release date', { id: 'brand-new-random-id', category: 'ielts', title: 'Reading: summary completion' }, 'ielts', 'reading', 'reading:completion'],
   ['matching headings', { category: 'ielts', title: 'IELTS Reading — Matching headings' }, 'ielts', 'reading', 'reading:matching'],

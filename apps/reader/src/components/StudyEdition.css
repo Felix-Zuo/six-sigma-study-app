@@ -1,0 +1,53 @@
+.page-home .fly-masthead { border-color: var(--border); }
+.page-home .fv-daily-learning { color: var(--text); }
+.fv-daily-learning .issue { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
+.issue-cover { min-height: clamp(300px, 74vw, 374px); display: flex; flex-direction: column; justify-content: space-between; isolation: isolate; position: relative; overflow: hidden; background: #133267; color: #fff; padding: clamp(18px, 4vw, 30px); touch-action: pan-y pinch-zoom; }
+.issue-cover.issue-pending { min-height: clamp(216px, 58vw, 300px); }
+.issue-cover.issue-fold { background: #8a331a; }
+.issue-cover.issue-tide { background: #073a46; }
+.issue-cover.issue-cloth { background: #202f42; }
+.issue-art, .issue-shade { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; }
+.issue-art { object-fit: cover; object-position: center 40%; animation: reveal-issue-image 400ms ease-out both; }
+.issue-shade { background: linear-gradient(180deg, rgb(3 11 28 / .48), transparent 28%, rgb(3 11 28 / .32) 50%, rgb(3 11 28 / .92)); }
+.issue-dateline { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; font-size: 12px; font-weight: 650; letter-spacing: .035em; color: #fff; text-shadow: 0 1px 7px #172237; }
+.issue-dateline time { font-variant-numeric: tabular-nums; }
+.issue-type { padding-top: 66px; animation: set-issue-type 270ms ease-out both; }
+.fv-daily-learning .issue h2 { color: #fffdf7; max-width: 17em; font: 600 clamp(30px, 6.7vw, 57px)/1.04 Spectral, Georgia, 'Songti SC', serif; letter-spacing: -.045em; margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
+.issue-meta { color: #f4f4f0; line-height: 1.5; font-size: 12px; margin: 10px 0 0; overflow-wrap: anywhere; }
+.fv-daily-learning .issue button.issue-read { min-height: 44px; margin: 13px 0 0; padding: 9px 15px; gap: 14px; border-radius: 6px; background: #fcf9ef; color: #122140; box-shadow: none; font-size: 13px; }
+.issue-read svg { transition: transform .16s ease-out; }
+.issue-read:active svg { transform: translateX(3px); }
+.issue-archive { display: flex; align-items: center; padding: 2px 6px 2px 16px; gap: 4px; color: var(--text-muted); }
+.issue-archive > span { font-size: 12px; font-weight: 600; }
+.issue-dots { margin: 0 auto 0 8px; display: flex; align-items: center; gap: 4px; }
+.issue-dots i { width: 4px; height: 4px; border-radius: 5px; background: var(--text-muted); opacity: .45; transition: width .2s; }
+.issue-dots i.is-current { width: 15px; opacity: 1; background: var(--accent); }
+.fv-daily-learning .issue-archive button { color: var(--heading); background: transparent; min-width: 44px; min-height: 44px; padding: 0; }
+.fv-daily-learning .issue-archive button:disabled { opacity: .3; cursor: default; }
+.fv-daily-learning .edition-desk { margin: 25px 0 15px; gap: 9px; }
+.edition-desk #desk-reading { margin-bottom: 7px; font-family: inherit; font-size: 21px; }
+.fv-study-desk.edition-desk .desk-row { background: transparent; border-radius: 0; color: var(--heading); padding: 12px 0; min-height: 70px; }
+.edition-desk .return-cover { position: relative; width: 35px; height: 48px; flex-shrink: 0; border-radius: 2px 5px 5px 2px; background: #213445 url('/covers/cloth.webp') center/cover; box-shadow: inset 3px 0 0 #fff4, 2px 2px 0 var(--border); }
+.edition-desk .review-dial { width: 37px; height: 37px; flex: none; position: relative; display: grid; place-items: center; color: var(--accent); }
+.review-dial > svg:first-child { width: 100%; height: 100%; position: absolute; transform: rotate(-90deg); }
+.review-dial circle { stroke: var(--border); stroke-width: 2; fill: none; }
+.review-dial circle + circle { stroke: var(--accent); stroke-linecap: round; }
+.fv-daily-learning .edition-desk .desk-tools { display: flex; gap: 6px; }
+.fv-daily-learning .edition-desk .desk-tools button { background: var(--surface, transparent); border: 1px solid var(--border); color: var(--text); border-radius: 8px; min-height: 44px; padding: 7px 5px; }
+.page-home .fv-daily-learning-secondary { gap: 0; border-bottom: 1px solid var(--border); }
+.page-home :is(.fv-daily-learning-report,.fv-daily-learning-plan) { color: var(--text); background: transparent; border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: 13px 2px; }
+.page-home .fv-daily-learning-secondary strong { color: var(--heading); }
+.page-home .fv-daily-learning-secondary :is(p,span) { color: var(--text-muted); }
+.page-home .fv-daily-learning-secondary button { color: var(--accent); min-height: 44px; }
+.page-home .fv-daily-learning-secondary svg { color: var(--accent); }
+@media (min-width: 601px) {
+  .issue-art { object-position: center 41%; }
+  .issue-type { padding-top: 85px; max-width: 82%; }
+  .fv-daily-learning-secondary > :nth-child(2) { padding-left: 16px; }
+}
+@keyframes reveal-issue-image { from { opacity: .6; transform: scale(1.025); } to { opacity: 1; transform: none; } }
+@keyframes set-issue-type { from { opacity: .4; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .issue-art, .issue-type { animation: none; }
+  .issue-dots i, .issue-read svg { transition: none; }
+}

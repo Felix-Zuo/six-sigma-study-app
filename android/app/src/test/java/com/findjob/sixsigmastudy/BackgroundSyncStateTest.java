@@ -94,7 +94,11 @@ public class BackgroundSyncStateTest {
     @Test public void receiptMustMatchAllUserContentWhileAllowingLegacyCardEnrichment() throws Exception {
         JSONObject sent = material("qa-a", 1).put("terms", new JSONArray().put(new JSONObject().put("term", "fixture")));
         JSONObject remote = new JSONObject(sent.toString()); remote.getJSONArray("terms").getJSONObject(0).put("contextMeaning", "测试");
+        remote.put("shelf", new JSONObject().put("section", "speaking").put("topic", "part2"));
         assertTrue(BackgroundSyncRules.materialReceiptMatches(sent, remote));
+        sent.put("shelf", new JSONObject().put("section", "speaking").put("topic", "part1"));
+        assertFalse(BackgroundSyncRules.materialReceiptMatches(sent, remote));
+        sent.remove("shelf");
         remote.put("textEn", "Unrelated content"); assertFalse(BackgroundSyncRules.materialReceiptMatches(sent, remote));
         remote.put("textEn", sent.getString("textEn")); sent.getJSONArray("terms").getJSONObject(0).put("contextMeaning", "");
         assertFalse(BackgroundSyncRules.materialReceiptMatches(sent, remote));

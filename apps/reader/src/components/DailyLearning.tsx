@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, CalendarDays, FileText } from 'lucide-react';
 import { dailyLearningDate, dailyLearningMaterialId, dailyLearningReleaseTime, fetchDailyLearningMaterial, subscribeDailyLearningSync, type DailyLearningKind, type DailyLearningEntry } from '../lib/dailyLearningSync';
 import { listPersonalMaterials, type PersonalMaterial } from '../lib/personalLibrary';
 import { mergeNativeBackgroundInbox } from '../lib/backgroundSyncBridge';
 import { fetchPersonalMaterialById } from '../lib/personalSync';
 import './DailyLearning.css';
+import { ReadingIssue } from './ReadingIssue';
 
 export { dailyLearningDate, dailyLearningMaterialId, dailyLearningReleaseTime } from '../lib/dailyLearningSync';
 type DatedRequest = { kind: 'article' | 'report'; date: string; requestId: number };
@@ -12,6 +13,7 @@ export type DailyLearningRequest = DatedRequest | { kind: 'material'; id: string
 export const dailyLearningCancelOpenEvent = 'fly-view-cancel-daily-open';
 type Opening = { id: string; cancelled: boolean };
 type Props = {
+  children: React.ReactNode;
   materials: PersonalMaterial[];
   request: DailyLearningRequest | null;
   onRequestHandled: (requestId: number) => void;
@@ -96,6 +98,10 @@ export function DailyLearning(props: Props) {
 
   const articleId = dailyLearningMaterialId('article', today);
   const article = local(articleId); const articleState = entries[articleId];
+  const pastIssues = useMemo(() => props.materials
+    .filter(material => !material.deletedAt && /^daily-reading-\d{4}-\d{2}-\d{2}$/.test(material.id) && material.id < articleId)
+    .sort((a, b) => b.id.localeCompare(a.id))
+    .slice(0, 7), [props.materials, articleId]);
   const reportId = dailyLearningMaterialId('report', today);
   const report = local(reportId); const reportState = entries[reportId];
   const plan = local('fly-learning-plan-v1'); const planState = entries['fly-learning-plan-v1'];
@@ -119,18 +125,11 @@ export function DailyLearning(props: Props) {
       <div>{notice.date < today && <button type="button" disabled={openingId === oldId} onClick={() => void open(notice.kind, notice.date, true)}>查看 {notice.date} 的{notice.kind === 'article' ? '原文' : '日报'}</button>}<button type="button" onClick={() => { setNotice(null); retry(notice.kind); }}>查看今天</button><button type="button" aria-label="关闭旧提醒提示" onClick={() => setNotice(null)}>关闭</button></div>
       {oldId && entries[oldId] && !local(oldId) && <p>{entries[oldId].message || '这份历史材料尚未收到。'}</p>}
     </div>}
-    <article className="fv-daily-learning-card" data-daily-kind="article">
-      <div className="fv-daily-learning-copy">
-        <div className="fv-daily-learning-kicker"><span>今日原文</span><time dateTime={today}>{Number(today.slice(5, 7))} 月 {Number(today.slice(8))} 日</time></div>
-        <h2>{article?.title || '每日晨读'}</h2>
-        <p className={`fv-daily-learning-state ${article ? 'is-delivered' : ''}`} role="status">{statusText('article', article)}</p>
-        {article ? <button className="fv-daily-learning-primary" type="button" onClick={() => retry('article')}>开始阅读<ArrowUpRight size={19}/></button>
-          : unpaired ? <button className="fv-daily-learning-primary" type="button" onClick={props.onSettings}>连接个人空间<ArrowUpRight size={19}/></button>
-          : articleState?.phase === 'error' ? <button className="fv-daily-learning-primary" type="button" disabled={openingId === articleId} onClick={() => retry('article')}>重试打开<ArrowUpRight size={19}/></button>
-          : <p className="fv-daily-learning-hint">也可以接着读下面已保存的内容。</p>}
-      </div>
-      <div className="fv-daily-learning-art" aria-hidden="true"><img src="/icons/reading-cover.webp" alt="" width="640" height="640"/></div>
-    </article>
+    <ReadingIssue key={today} today={today} article={article} pastIssues={pastIssues}
+      status={statusText('article', article)} unpaired={unpaired} canRetry={articleState?.phase === 'error'}
+      openingId={openingId} onOpen={date => void open('article', date, date !== today)} onConnect={props.onSettings}/>
+    {(openingId || openingMessage) && <div className="fv-daily-learning-opening" role="status">{openingId ? '正在载入指定材料，保存后打开。' : openingMessage}{openingId && <button type="button" onClick={cancelOpening}>取消打开</button>}</div>}
+    {props.children}
     {(!unpaired || report || plan) && <div className="fv-daily-learning-secondary">
       {(!unpaired || report) && <article className="fv-daily-learning-report" data-daily-kind="report">
         <FileText size={21}/><div><strong>今日学习回顾</strong><p className="fv-daily-learning-state" role="status">{statusText('report', report)}</p></div>
@@ -143,6 +142,5 @@ export function DailyLearning(props: Props) {
       </div>}
     </div>}
     {!unpaired && planState?.phase === 'waiting' && !plan && <p className="fv-daily-learning-hint" role="status">学习计划尚未收到。</p>}
-    {(openingId || openingMessage) && <div className="fv-daily-learning-opening" role="status">{openingId ? '正在载入指定材料，保存后打开。' : openingMessage}{openingId && <button type="button" onClick={cancelOpening}>取消打开</button>}</div>}
   </section>;
 }

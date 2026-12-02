@@ -35,3 +35,26 @@ export function personalReadingParts(source: string, title: string): PersonalRea
 export function personalReadingLabel(kind: 'article' | 'expression' | 'memo'): string {
   return kind === 'memo' ? '计划与笔记' : kind === 'expression' ? '表达收藏' : '阅读文章';
 }
+
+export type ReadingOutlineEntry = { start: number; title: string; detail: string };
+
+/** Use authored headings. In an unheaded introduction, draw signposts from the text itself. */
+export function personalReadingOutline(parts: PersonalReadingPart[]): ReadingOutlineEntry[] {
+  const entries: ReadingOutlineEntry[] = [];
+  const headingIndex = parts.findIndex(part => part.kind === 'heading');
+  const introLength = headingIndex < 0 ? parts.length : headingIndex;
+  const groupSize = introLength > 16 ? Math.ceil(introLength / 8) : 2;
+  for (let index = 0; index < introLength; index += groupSize) {
+    const end = Math.min(index + groupSize, introLength);
+    const part = parts[index];
+    entries.push({
+      start: part.start,
+      title: part.text,
+      detail: end === index + 1 ? `第 ${end} 段` : `第 ${index + 1}–${end} 段`
+    });
+  }
+  for (const part of parts) {
+    if (part.kind === 'heading') entries.push({ start: part.start, title: part.text, detail: '小节' });
+  }
+  return entries;
+}

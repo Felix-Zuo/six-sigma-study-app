@@ -52,7 +52,7 @@ async function main() {
 
   await clickIn('nav[aria-label="主导航"]', "学习");
   await waitFor("home restored", () => evaluate(`document.querySelector('[data-app-view]')?.getAttribute('data-app-view') === 'home' && !document.documentElement.dataset.transitionKind`));
-  const openBook = await clickIn(".fv-continue", "继续阅读");
+  const openBook = await clickIn(".fv-continue", "");
   await waitFor("reader ready", () => evaluate(`document.querySelector('[data-app-view]')?.getAttribute('data-app-view') === 'reader' && !document.documentElement.dataset.transitionKind`));
   const languageBefore = await evaluate(`document.querySelector('[aria-label="切换阅读语言"]')?.textContent?.trim() ?? null`);
   await evaluate(`(() => {

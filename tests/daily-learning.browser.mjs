@@ -92,7 +92,7 @@ try {
 
  phase='unpaired and normal pairing';
  await until('connection call to action',async()=>(await dailyText()).includes('连接个人空间后'));
- assert.ok(!(await dailyText()).includes('已保存在本机'));assert.equal(await evaluate("document.querySelectorAll('.fv-daily-learning button').length"),1);assert.ok(!(await dailyText()).includes('今日学习回顾'));await screenshot('mobile-unpaired');
+ assert.ok(!(await dailyText()).includes('已保存在本机'));assert.equal(await evaluate("document.querySelectorAll('[data-daily-kind=article] button').length"),1);assert.ok(!(await dailyText()).includes('今日学习回顾'));await screenshot('mobile-unpaired');
  await button('连接个人空间','.fv-daily-learning');await view('settings');
  const code=Buffer.from(JSON.stringify({endpoint:'https://fly-view-personal.vercel.app',token:'synthetic-only-daily-token'})).toString('base64url');
  await evaluate(`(()=>{const input=document.querySelector('#personal-pairing-code');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(code)});input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -121,6 +121,19 @@ try {
  await evaluate("window.__qaSetTime('2026-12-03T00:01:00+08:00')");
  await until('next Shanghai day',()=>evaluate("document.querySelector('.fv-daily-learning')?.dataset.dailyDate==='2026-12-03'"));
  assert.ok(!(await evaluate("document.querySelector('[data-daily-kind=article]').textContent")).includes('已保存在本机'));
+ await cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+ const coverPoint=await evaluate("(()=>{const r=document.querySelector('.issue-cover').getBoundingClientRect();return {x:r.right-45,y:r.top+55}})()");
+ await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[coverPoint]});
+ await cdp('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:coverPoint.x-115,y:coverPoint.y+3}]});
+ await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ await until('horizontal swipe selected yesterday without opening',()=>evaluate("document.querySelector('.issue-dateline time')?.dateTime==='2026-12-02'"));
+ await click('button[aria-label="更新一期"]');await until('return to current issue',()=>evaluate("document.querySelector('.issue-dateline time')?.dateTime==='2026-12-03'"));
+ await click('button[aria-label="更早一期"]');
+ await until('past edition selected',()=>evaluate("document.querySelector('.issue-dateline time')?.dateTime==='2026-12-02'"));
+ assert.equal(await evaluate("document.querySelector('button[aria-label=更早一期]').disabled"),true);
+ await screenshot('mobile-past-edition');
+ await button('开始阅读','[data-daily-kind="article"]');await reader('daily-reading-2026-12-02');await back();
+ checks.push({name:'archive-opens-exact-offline-issue-after-midnight',passed:true});
  await evaluate("window.__qaSendUrl('flyview://daily?kind=article&date=2026-12-02')");
  await until('expired notification explanation',async()=>(await dailyText()).includes('2026-12-02 的旧提醒'));
  await screenshot('mobile-expired');await button('查看 2026-12-02','.fv-daily-learning-notice');await reader('daily-reading-2026-12-02');await back();

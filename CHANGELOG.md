@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0-beta.0] - 2026-12-02
+
+- Browse saved morning editions from their illustrated covers and return to the latest reading position.
+- File personal materials by shelf and topic, with global search and direct access to contents.
+- Open article sections and textbook chapters from the contents panel. Personal reading positions track the passage within a page.
+- Keep the bottom navigation steady during page changes and retain in-flight study conversations across tabs.
+
 ## [0.10.1-beta.0] - 2026-12-02
 
 - Updated report settings to explain missing records and automatic catch-up. Report revisions refresh silently after the first notification.
