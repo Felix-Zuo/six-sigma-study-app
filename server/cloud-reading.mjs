@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createBlobObjectStore } from './blob-material-store.mjs';
+import { createPersonalObjectStore } from './personal-object-store.mjs';
 import { createPersonalRepository } from './personal-repository.mjs';
 import { createLearningActivityStore, createLearningActivityRepository } from './learning-activity-store.mjs';
 import { activityDay, shanghaiDay } from './learning-activity-schema.mjs';
@@ -132,7 +132,7 @@ async function reserveAttempt(store, today, date, now) {
  * Price evidence is fetched afresh before every generation. No inference is attempted locally.
  */
 export async function ensureCloudReading({ date, env = process.env, request, clock = () => new Date(),
-  storeFactory = createBlobObjectStore, activityStoreFactory = createLearningActivityStore,
+  storeFactory = createPersonalObjectStore, activityStoreFactory = createLearningActivityStore,
   fetchImpl = fetch, timeoutMs = 45_000,
 } = {}) {
   const now = clock(); const today = shanghaiDay(now); activityDay(date);

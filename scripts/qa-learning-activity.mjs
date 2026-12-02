@@ -1,3 +1,4 @@
+import { ApiError } from "../server/personal-material.mjs";
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -100,6 +101,44 @@ await test('read-only CLI bridge uses private config and distinguishes no-data f
     assert.equal(report.availability,'no-data');assert.ok(!JSON.stringify(report).includes(token));
     await assert.rejects(()=>readLearningActivity({date:'2026-12-03',configPath:filename,fetchImpl:async()=>new Response('',{status:503})}),/unavailable/);
   }finally{if(path.dirname(path.resolve(folder))===path.resolve(os.tmpdir())&&path.basename(folder).startsWith('fly-view-activity-cli-'))await fs.rm(folder,{recursive:true,force:true});}
+});
+await test('confirmed migration gaps preserve old markers, accept real observations and never double count restored snapshots', async()=>{
+  const mock=mockBlob();
+  const original=createLearningActivityStore({sdk:mock.sdk,env});
+  const device=current.deviceId,other='old-missing-device-0001',day=current.day;
+  const registered='learning-activity/devices/'+device+'.json', daily='learning-activity/daily/'+day+'/'+device+'.json';
+  const unknownRegistry='learning-activity/devices/'+other+'.json';
+  const markers=new Set([registered,daily,unknownRegistry]);
+  const recoveryStore={
+    readJson(path){if(markers.has(path))throw new ApiError(503,'storage_unrecovered','Unknown historical record');return original.readJson(path);},
+    createJson(path,value){assert.ok(!markers.has(path),'never overwrite an old unread record');return original.createJson(path,value);},
+    replaceJson(path,value,etag){assert.ok(!markers.has(path));return original.replaceJson(path,value,etag);},
+    async listPaths(prefix){return [...new Set([...(await original.listPaths(prefix)),...[...markers].filter(path=>path.startsWith(prefix))])].sort();}
+  };
+  const migrated=createLearningActivityRepository(recoveryStore,clock);
+  const before=await migrated.get(day);
+  assert.equal(before.totals,null);assert.equal(before.coverage.complete,false);assert.equal(before.missingDevices.length,2);
+  assert.ok(before.missingDevices.every(row=>row.lastObservedAt===null&&row.collectionStartedAt===null));
+  const submitted={...current,revision:3};
+  await Promise.all([migrated.put(submitted),migrated.put(submitted)]);
+  assert.equal((await migrated.put(submitted)).idempotent,true);assert.equal(markers.size,3);
+  assert.equal((await migrated.get(day)).missingDevices[0].deviceId,other);
+  const laterDay={...current,day:'2026-12-03',revision:1,coverageStartAt:'2026-12-03T00:02:00.000Z',observedThroughAt:'2026-12-03T02:00:00.000Z',vocabulary:null,focusTerms:[]};
+  await migrated.put(laterDay);
+  const laterSummary=await migrated.get(laterDay.day);assert.equal(laterSummary.coverage.deviceCount,1);assert.equal(laterSummary.coverage.knownDeviceCount,2);assert.equal(laterSummary.missingDevices.length,1);
+  await assert.rejects(()=>migrated.put({...laterDay,collectionStartedAt:'2026-11-30T00:00:00.000Z'}),error=>error.code==='activity_device_conflict');
+  // Restore older authoritative records without deleting the follow-up stream.
+  markers.delete(daily);markers.delete(registered);
+  await original.createJson(registered,{deviceId:device,collectionStartedAt:current.collectionStartedAt,lastObservedAt:current.observedThroughAt});
+  await original.createJson(daily,{snapshot:{...current,revision:1},receivedAt:clock().toISOString()});
+  let merged=await migrated.get(day);
+  assert.equal(merged.devices.length,1);assert.equal(merged.devices[0].revision,3);assert.equal(merged.totals.readingContactSeconds,current.reading.contactSeconds);
+  assert.equal(merged.coverage.complete,false);assert.equal(merged.missingDevices[0].deviceId,other);
+  const next={...current,revision:4,reading:{...current.reading,contactSeconds:current.reading.contactSeconds+8}};
+  await migrated.put(next);merged=await migrated.get(day);assert.equal(merged.devices[0].revision,4);assert.equal(merged.totals.readingContactSeconds,next.reading.contactSeconds);
+  assert.equal((await original.readJson(daily)).value.snapshot.revision,1);
+  const previous=await migrated.get('2026-12-01');assert.equal(previous.availability,'no-data');assert.equal(previous.totals,null);
+  assert.equal(previous.missingDevices.some(row=>row.deviceId===other),true);assert.equal(markers.size,1);
 });
 const sync=await compile('apps/reader/src/lib/learningActivitySync.ts',[{name:'isolated-connection',setup(builder){builder.onResolve({filter:/\/(appUpdates|personalSync)$/},args=>({path:args.path,namespace:'qa'}));builder.onLoad({filter:/.*/,namespace:'qa'},args=>({contents:args.path.endsWith('appUpdates')?'export async function getSavedConnection(){return globalThis.__connection??null}':`export const SERVICE_URL='https://fly-view-personal.vercel.app';export const subscribePersonalSyncStatus=()=>()=>{};`,loader:'js'}));}}]);
 await test('client connection absence, POST failure and concurrent calls preserve pending evidence',async()=>{

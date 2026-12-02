@@ -1,5 +1,5 @@
 import {createPublicKey, verify} from 'node:crypto';
-import {createBlobObjectStore} from './blob-material-store.mjs';
+import {createPersonalObjectStore} from './personal-object-store.mjs';
 import {createPersonalRepository} from './personal-repository.mjs';
 import {createLearningActivityRepository,createLearningActivityStore} from './learning-activity-store.mjs';
 import {shanghaiDay} from './learning-activity-schema.mjs';
@@ -47,7 +47,7 @@ export async function permitsReadingWorkflow(request, now, resolveKey=findKey) {
 }
 
 export function createWorkflowReadingHandler({env=process.env,clock=()=>new Date(),authorize=permitsReadingWorkflow,
-  storeFactory=createBlobObjectStore,activityStoreFactory=createLearningActivityStore,notify=notifyMaterialCommitted}={}) {
+  storeFactory=createPersonalObjectStore,activityStoreFactory=createLearningActivityStore,notify=notifyMaterialCommitted}={}) {
   return async request=>{
     const now=clock();
     if(!await authorize(request,now)) return reply({error:'unauthorized'},401);

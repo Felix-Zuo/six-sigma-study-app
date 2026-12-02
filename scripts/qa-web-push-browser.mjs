@@ -48,7 +48,7 @@ try{
   const screenshot=async name=>{const shot=await cdp('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(artifacts,`${name}.png`),Buffer.from(shot.data,'base64'));};
   const tap=async selector=>{const r=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`);for(const type of ['mousePressed','mouseReleased'])await cdp('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...r});};
   await cdp('Page.enable');await cdp('Runtime.enable');await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
-  await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`(()=>{const fixture=${JSON.stringify(rec.subscription)};window.__qaPermissionCalls=0;window.__qaSubscribeOptions=null;const subscription={toJSON:()=>fixture,unsubscribe:async()=>{localStorage.removeItem('qa-subscribed');return true}};const registration={active:{state:'activated'},pushManager:{getSubscription:async()=>localStorage.getItem('qa-subscribed')?subscription:null,subscribe:async options=>{window.__qaSubscribeOptions={visible:options.userVisibleOnly,keyLength:options.applicationServerKey.length};localStorage.setItem('qa-subscribed','1');return subscription}}};Object.defineProperty(navigator,'serviceWorker',{value:{getRegistration:async()=>registration,register:async(url,options)=>{if(url!=='/push-worker.js'||options.scope!=='/push.html')throw Error('wrong worker');return registration},ready:Promise.resolve(registration)}});window.PushManager=function(){};window.Notification=Object.assign(function(){},{permission:'default',requestPermission:async()=>{window.__qaPermissionCalls++;return 'granted'}});})();`});
+  await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`(()=>{const fixture=${JSON.stringify(rec.subscription)};window.__qaPermissionCalls=0;window.__qaSubscribeOptions=null;const subscription={get options(){return {applicationServerKey:Uint8Array.from(JSON.parse(localStorage.getItem('qa-push-key')||'[]')).buffer}},endpoint:fixture.endpoint,toJSON:()=>fixture,unsubscribe:async()=>{localStorage.removeItem('qa-subscribed');localStorage.setItem('qa-unsubscribes',String(Number(localStorage.getItem('qa-unsubscribes')||0)+1));return true}};const registration={active:{state:'activated'},pushManager:{getSubscription:async()=>localStorage.getItem('qa-subscribed')?subscription:null,subscribe:async options=>{window.__qaSubscribeOptions={visible:options.userVisibleOnly,keyLength:options.applicationServerKey.length};localStorage.setItem('qa-subscribed','1');localStorage.setItem('qa-push-key',JSON.stringify([...options.applicationServerKey]));return subscription}}};Object.defineProperty(navigator,'serviceWorker',{value:{getRegistration:async()=>registration,register:async(url,options)=>{if(url!=='/push-worker.js'||options.scope!=='/push.html')throw Error('wrong worker');return registration},ready:Promise.resolve(registration)}});window.PushManager=function(){};window.Notification=Object.assign(function(){},{permission:'default',requestPermission:async()=>{window.__qaPermissionCalls++;return 'granted'}});})();`});
   const local=`http://127.0.0.1:${server.address().port}`;
   await cdp('Page.navigate',{url:local+'/push.html'+fragment});
   await until('ready',()=>evaluate('document.querySelector("#subscribe")&&!document.querySelector("#subscribe").disabled'));
@@ -60,6 +60,28 @@ try{
   assert.ok(await evaluate('document.querySelector("#complete-native").href.startsWith("flyview://push-ready?ticket=")'));
   await tap('#test');await until('test request',()=>testNotifications===1);await until('test accepted',()=>evaluate('document.querySelector("#status").textContent.includes("不等于设备已经收到")'));
   checks.push('actual page requires explicit click, erases ticket fragment, registers simulated PushManager subscription through real local handler');
+  const secondTicket=await createPushTicket(store,clock,'android');
+  await evaluate("localStorage.setItem('qa-push-key',JSON.stringify(Array(65).fill(7)))");
+  await cdp('Page.navigate',{url:local+'/push.html'+new URL(secondTicket.setupUrl).hash});
+  await until('stale browser key',()=>evaluate("document.querySelector('#subscribe').textContent==='重新连接云端通知'&&!document.querySelector('#subscribe').disabled"));
+  assert.ok(await evaluate("document.querySelector('#test').hidden&&document.querySelector('#unsubscribe').hidden"));
+  assert.equal(await evaluate("Number(localStorage.getItem('qa-unsubscribes'))"),0);
+  await tap('#subscribe');await until('explicit reconnect',()=>evaluate("document.querySelector('#status').textContent.includes('登记成功')"));
+  assert.equal(await evaluate("Number(localStorage.getItem('qa-unsubscribes'))"),1);
+  checks.push('initialization leaves an old applicationServerKey untouched; explicit reconnect rotates it once and checks the server receipt');
+  // A second same-origin document replaces the receipt while this tab still holds
+  // its original one. Even a scripted click on the now hidden control cannot delete it.
+  const realReceipt=await evaluate("localStorage.getItem('fly-view:web-push-registration:v1')");
+  const staleReceipt=JSON.stringify({...JSON.parse(realReceipt),revokeToken:'x'.repeat(43)});
+  await evaluate(`(()=>{const other=document.createElement('iframe');other.src='about:blank';document.body.appendChild(other);other.contentWindow.localStorage.setItem('fly-view:web-push-registration:v1',${JSON.stringify(staleReceipt)});return true})()`);
+  await until('stale controls disabled',()=>evaluate("document.querySelector('#unsubscribe').hidden"));
+  await evaluate("document.querySelector('#unsubscribe').click()");
+  await until('stale window prevented',()=>evaluate("document.querySelector('#error').textContent.includes('另一个窗口')"));
+  assert.equal(await evaluate("localStorage.getItem('fly-view:web-push-registration:v1')"),staleReceipt);
+  assert.equal(await evaluate("Number(localStorage.getItem('qa-unsubscribes'))"),1);
+  assert.equal((await pushStatus(store,clock)).activeSubscriptions,1);
+  await evaluate(`localStorage.setItem('fly-view:web-push-registration:v1',${JSON.stringify(realReceipt)})`);
+  checks.push('a stale document cannot revoke a newer receipt or unsubscribe its browser endpoint');
   await cdp('Page.reload');await until('manage',()=>evaluate('document.querySelector("#unsubscribe")&&!document.querySelector("#unsubscribe").hidden'));
   assert.equal(await evaluate('window.__qaPermissionCalls'),0);await tap('#unsubscribe');await until('unregistered',async()=> (await pushStatus(store,clock)).activeSubscriptions===0);
   await until('confirmation off',()=>evaluate('document.querySelector("#status").textContent.includes("已关闭")'));checks.push('reload does not request permission; scoped unsubscribe removes server registration');

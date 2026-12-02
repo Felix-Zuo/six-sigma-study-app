@@ -75,6 +75,7 @@
   },
   "dependencies": {
     "@capacitor/app": "^8.1.0",
+    "@neondatabase/serverless": "^1.2.2",
     "@vercel/blob": "^2.9.0",
     "@vercel/queue": "^0.11.1",
     "web-push": "^4.0.0"

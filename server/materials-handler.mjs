@@ -1,11 +1,11 @@
-import { createBlobObjectStore } from "./blob-material-store.mjs";
+import { createPersonalObjectStore } from "./personal-object-store.mjs";
 import { released } from "./daily-delivery.mjs";
 import { createPersonalRepository } from "./personal-repository.mjs";
 import { ApiError } from "./personal-material.mjs";
 import { authenticate, errorResponse, jsonResponse, readJsonRequest, responseHeaders } from "./personal-http.mjs";
 import { notifyMaterialCommitted } from "./web-push.mjs";
 
-export function createMaterialsHandler({ env = process.env, storeFactory = createBlobObjectStore, notify = notifyMaterialCommitted } = {}) {
+export function createMaterialsHandler({ env = process.env, storeFactory = createPersonalObjectStore, notify = notifyMaterialCommitted } = {}) {
   return async (request) => {
     let headers = new Headers();
     try {

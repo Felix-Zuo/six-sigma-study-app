@@ -1,4 +1,5 @@
 import * as blobSdk from "@vercel/blob";
+import { materialPollPeriod } from "./material-poll-period.mjs";
 import { createHash } from "node:crypto";
 import { ApiError, MAX_BODY_BYTES } from "./personal-material.mjs";
 
@@ -67,10 +68,7 @@ export function createBlobObjectStore({ sdk = blobSdk, env = process.env, signal
     // Immutable claims include creates, edits and tombstones, even if a writer
     // stopped before replacing its head. Never read personal text just to poll.
     async materialChangeToken(now = Date.now()) {
-      const local = new Date(now + 8 * 3600000);
-      const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
-      const slot = minutes < 450 ? "overnight" : minutes < 990 ? "morning" : "afternoon";
-      const hash = createHash("sha256").update(local.toISOString().slice(0, 10) + "/" + slot + "\n");
+      const hash = createHash("sha256").update(materialPollPeriod(now));
       let cursor;
       do {
         const page = await sdk.list({ ...auth, prefix: "personal/", limit: 1000, ...(cursor ? {cursor} : {}) });
@@ -81,6 +79,17 @@ export function createBlobObjectStore({ sdk = blobSdk, env = process.env, signal
         cursor = page.hasMore ? page.cursor : undefined;
       } while (cursor);
       return hash.digest("hex");
+    },
+    async listPaths(prefix) {
+      const paths = []; let cursor;
+      for (let page = 0; page < 20; page++) {
+        const result = await sdk.list({...auth, prefix, limit: 100, ...(cursor ? {cursor} : {})});
+        paths.push(...result.blobs.map(item => item.pathname));
+        if (!result.hasMore) return paths;
+        if (!result.cursor || cursor === result.cursor) break;
+        cursor = result.cursor;
+      }
+      throw new ApiError(503, "activity_listing_limit", "学习统计分页过多，不能返回不完整日报。");
     },
     async listHeads(cursor) {
       const result = await sdk.list({ ...auth, prefix: "personal-heads/", limit: 1, ...(cursor ? { cursor } : {}) });

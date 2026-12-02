@@ -1,6 +1,7 @@
+import { selectPushIdentity } from "./push-identity.mjs";
 import * as webpush from 'web-push';
 import { createHash, randomBytes, createHmac, timingSafeEqual, ECDH } from 'node:crypto';
-import { createBlobObjectStore } from './blob-material-store.mjs';
+import { createPersonalObjectStore } from './personal-object-store.mjs';
 import { ApiError } from './personal-material.mjs';
 import { released } from './daily-delivery.mjs';
 import { defaultOrigin } from './personal-http.mjs';
@@ -66,9 +67,28 @@ export async function createPushTicket(store, now = Date.now(), source = 'browse
   await store.createJson(ROOT + `tickets/${hash(ticket)}.json`, { expiresAt, fingerprint: null, source });
   return { setupUrl: `${defaultOrigin}/push.html#ticket=${ticket}`, expiresAt: new Date(expiresAt).toISOString(), publicKey: keys.publicKey };
 }
+export async function inspectPushTicket(store, ticket, now = Date.now()) {
+  if (!tokenPattern.test(ticket ?? '')) throw fail();
+  const record = await store.readJson(ROOT + `tickets/${hash(ticket)}.json`);
+  if (!record || record.value.expiresAt <= now) throw new ApiError(410, 'push_ticket_expired', '设置链接已过期，请回应用重新开启。');
+  return { publicKey: await pushPublicKey(store), used: !!record.value.fingerprint };
+}
+
+export async function verifyPushReceipt(store, input, now = Date.now()) {
+  if (!/^[a-f0-9]{64}$/.test(input?.id ?? '') || !tokenPattern.test(input?.revokeToken ?? '')) throw fail();
+  const record = (await registry(store)).value.subscriptions[input.id];
+  const registered = !!record && (!record.subscription.expirationTime || record.subscription.expirationTime > now)
+    && timingSafeEqual(Buffer.from(record.revokeHash, 'hex'), Buffer.from(hash(input.revokeToken), 'hex'));
+  return { registered };
+}
+
 export async function registerPush(store, input, now = Date.now()) {
   if (!tokenPattern.test(input?.ticket ?? '')) throw fail();
   const subscription = validatePushSubscription(input.subscription, now);
+  const keys = await vapid(store);
+  if ((store.recoveryIdentity || input.applicationServerKey !== undefined) && input.applicationServerKey !== keys.publicKey) {
+    throw new ApiError(409, 'push_key_changed', '通知密钥已经更新，请从应用重新连接这个浏览器。');
+  }
   const fingerprint = hash(JSON.stringify(subscription));
   const ticketPath = ROOT + `tickets/${hash(input.ticket)}.json`;
   let accepted = false, source = 'browser';
@@ -84,7 +104,7 @@ export async function registerPush(store, input, now = Date.now()) {
     if (written.replaced) { accepted = true; break; }
   }
   if (!accepted) throw new ApiError(409, 'push_busy', '通知设置正在更新，请重试。');
-  const id = hash(subscription.endpoint), keys = await vapid(store);
+  const id = hash(subscription.endpoint);
   const revokeToken = createHmac('sha256', keys.privateKey).update(`${input.ticket}:${id}`).digest('base64url');
   await updateRegistry(store, records => {
     if (!records[id] && Object.keys(records).length >= 20) throw fail('已登记 20 个浏览器，请先关闭不用的通知订阅。');
@@ -92,7 +112,7 @@ export async function registerPush(store, input, now = Date.now()) {
   });
   const completionTicket = createHmac('sha256', keys.privateKey).update(`complete:${input.ticket}:${id}`).digest('base64url');
   await store.createJson(ROOT + `completions/${hash(completionTicket)}.json`, { subscriptionId: id, expiresAt: now + 10 * 60_000 });
-  return { id, revokeToken, subscribed: true, ...(source === 'android' ? {completionUrl: `flyview://push-ready?ticket=${completionTicket}`} : {}) };
+  return { id, revokeToken, subscribed: true, publicKey: keys.publicKey, ...(source === 'android' ? {completionUrl: `flyview://push-ready?ticket=${completionTicket}`} : {}) };
 }
 
 function nativeDailyPolicy(value, now) {
@@ -169,12 +189,12 @@ async function claimDelivery(store, path, now) {
 }
 
 /** Private storage + authenticated caller only. Payload never contains article text or titles. */
-export async function notifyMaterialCommitted(material, { env = process.env, storeFactory = createBlobObjectStore, now = Date.now(), fetchImpl = fetch } = {}) {
+export async function notifyMaterialCommitted(material, { env = process.env, storeFactory = createPersonalObjectStore, now = Date.now(), fetchImpl = fetch } = {}) {
   const result = { sent: 0, skipped: 0, failed: 0, expired: 0 };
   if (!safeId.test(material?.id ?? '') || !Number.isSafeInteger(material?.revision) || material.revision < 1
     || material.deletedAt || !released(material, now) || !`${material.textEn ?? ''}${material.textZh ?? ''}`.trim()) return result;
   const signal = AbortSignal.timeout(8000);
-  const store = storeFactory({ env, signal });
+  const store = await selectPushIdentity(storeFactory({ env, signal }), env);
   const records = Object.entries((await registry(store)).value.subscriptions);
   if (!records.length) return result;
   const keys = await vapid(store);

@@ -1,4 +1,4 @@
-import { createBlobObjectStore } from './blob-material-store.mjs';
+import { createPersonalObjectStore } from './personal-object-store.mjs';
 import { createPersonalRepository } from './personal-repository.mjs';
 import { createLearningActivityStore, createLearningActivityRepository } from './learning-activity-store.mjs';
 import { activityDay, shanghaiDay, SHANGHAI_OFFSET } from './learning-activity-schema.mjs';
@@ -138,7 +138,7 @@ function evidenceDigest(summary, now) {
  * cannot orphan an automatic report. A proof for a losing candidate is harmless:
  * only the exact current revision and full material digest authorize refresh. */
 export async function ensureDailyReport({ date, now = new Date(), env = process.env, signal,
-  storeFactory = createBlobObjectStore, activityStoreFactory = createLearningActivityStore } = {}) {
+  storeFactory = createPersonalObjectStore, activityStoreFactory = createLearningActivityStore } = {}) {
   checkedDate({ date }, now);
   const store = storeFactory({ env, signal });
   const repository = createPersonalRepository(store);
@@ -181,7 +181,7 @@ export async function ensureDailyReport({ date, now = new Date(), env = process.
 
 /** Authenticated automatic POST; list/GET never creates a report. */
 export function createDailyReportHandler({
-  env = process.env, storeFactory = createBlobObjectStore,
+  env = process.env, storeFactory = createPersonalObjectStore,
   activityStoreFactory = createLearningActivityStore, clock = () => new Date(),
 } = {}) {
   return async request => {

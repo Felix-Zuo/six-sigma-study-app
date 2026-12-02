@@ -99,6 +99,7 @@ export function createPersonalRepository(store) {
       }
       const materials = [];
       let bytes = 128;
+      let unavailableCount = 0;
       let nextCursor = cursor;
       let hasMore = false;
       // One bounded Blob-list entry at a time lets a byte limit stop a page
@@ -112,7 +113,13 @@ export function createPersonalRepository(store) {
         if (pathname) {
           const match = /^personal-heads\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,179})\.json$/.exec(pathname);
           if (!match) throw unavailable();
-          const material = (await latest(match[1])).value.material;
+          let material;
+          try { material = (await latest(match[1])).value.material; }
+          catch (error) {
+            // A known migration gap blocks that record's writes, never its neighbors.
+            if (!(error instanceof ApiError) || error.code !== "storage_unrecovered") throw error;
+            unavailableCount++;
+          }
           if (material) {
             const size = Buffer.byteLength(JSON.stringify(material)) + 1;
             if (bytes + size > MAX_PAGE_BYTES && materials.length) {
@@ -124,7 +131,7 @@ export function createPersonalRepository(store) {
         if (!hasMore) break;
         if (!nextCursor || nextCursor === pageStart) throw unavailable();
       }
-      return { materials, ...(hasMore && nextCursor ? { cursor: nextCursor } : {}), hasMore };
+      return { materials, ...(unavailableCount ? { unavailableCount } : {}), ...(hasMore && nextCursor ? { cursor: nextCursor } : {}), hasMore };
     }
   };
 }

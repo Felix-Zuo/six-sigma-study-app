@@ -1,7 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { send } from '@vercel/queue';
 import { activityDay, shanghaiDay } from './learning-activity-schema.mjs';
-import { createBlobObjectStore } from './blob-material-store.mjs';
+import { createPersonalObjectStore } from './personal-object-store.mjs';
 import { createPersonalRepository } from './personal-repository.mjs';
 import { createDailyReportHandler } from './daily-report-on-demand.mjs';
 import { notifyMaterialCommitted } from './web-push.mjs';
@@ -25,7 +25,7 @@ export async function queueDay(date, now, enqueue = send) {
 }
 
 /** Platform Cron starts early. The private queue holds each item until its Shanghai slot. */
-export function createScheduleHandler({env=process.env, clock=()=>new Date(), enqueue=send, prepare=ensureCloudReading, storeFactory=createBlobObjectStore}={}) {
+export function createScheduleHandler({env=process.env, clock=()=>new Date(), enqueue=send, prepare=ensureCloudReading, storeFactory=createPersonalObjectStore}={}) {
   return async request => {
     if (!env.CRON_SECRET || !timingSafeEqual(digest(request.headers.get('authorization')||''),digest('Bearer '+env.CRON_SECRET))) return response({error:'unauthorized'},401);
     const now=clock(), date=shanghaiDay(now), url=new URL(request.url);
@@ -57,7 +57,7 @@ export function createScheduleHandler({env=process.env, clock=()=>new Date(), en
   };
 }
 
-export async function deliverQueued(item,{request,env=process.env,clock=()=>new Date(),storeFactory=createBlobObjectStore,notify=notifyMaterialCommitted,prepare=ensureCloudReading,report=createDailyReportHandler({env})}={}) {
+export async function deliverQueued(item,{request,env=process.env,clock=()=>new Date(),storeFactory=createPersonalObjectStore,notify=notifyMaterialCommitted,prepare=ensureCloudReading,report=createDailyReportHandler({env})}={}) {
   const now=clock();
   if(item?.kind==='probe' && probeId(item.id)) {
     await storeFactory({env}).createJson(probePath(item.id),{at:now.toISOString()});

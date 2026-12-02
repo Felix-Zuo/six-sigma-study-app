@@ -2,11 +2,11 @@ import {authenticate,responseHeaders,readJsonRequest,jsonResponse,errorResponse}
 import {ApiError} from './personal-material.mjs';
 import {createLearningActivityStore,createLearningActivityRepository} from './learning-activity-store.mjs';
 import {shanghaiDay} from './learning-activity-schema.mjs';
-import {createBlobObjectStore} from './blob-material-store.mjs';
+import {createPersonalObjectStore} from './personal-object-store.mjs';
 import {ensureDailyReport} from './daily-report-on-demand.mjs';
 import {notifyMaterialCommitted} from './web-push.mjs';
 export function createLearningActivityHandler({env=process.env,storeFactory=createLearningActivityStore,clock=()=>new Date(),
-  materialStoreFactory=createBlobObjectStore,refreshReport=ensureDailyReport,notify=notifyMaterialCommitted}={}){
+  materialStoreFactory=createPersonalObjectStore,refreshReport=ensureDailyReport,notify=notifyMaterialCommitted}={}){
   return async request=>{let headers=new Headers();try{
     headers=responseHeaders(request,env);if(request.method==='OPTIONS')return new Response(null,{status:204,headers});authenticate(request,env);
     const signal=AbortSignal.any([request.signal,AbortSignal.timeout(25000)]);const repository=createLearningActivityRepository(storeFactory({env,signal}),clock);
