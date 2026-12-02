@@ -784,6 +784,7 @@ async function main() {
       assert(session.counter === "1/1", "Review session included more than the one due term", session);
       assert(!session.futureVisible, "Future vocabulary leaked into the due review session", session);
       assert(terms.some((term) => term.id === `${fixturePrefix}future-term` && Date.parse(term.nextReviewAt) > Date.now()), "Future fixture term was not retained as future", terms);
+      await clickSelector(".flashOptionHint", "show word meaning hints");
       const dueOptionClicked = await evaluate(`(() => {
         const option = Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)"))
           .find((item) => item.textContent.includes("能力"));
@@ -793,7 +794,9 @@ async function main() {
       assert(dueOptionClicked, "Due vocabulary dictionary option was not available");
       await waitFor("vocabulary answer stage", () => evaluate(`Boolean(document.querySelector(".flashRatingActions"))`));
       await clickSelector(".flashRatingActions button:first-child", "rate due vocabulary as unknown");
+      await clickSelector(".flashConfirmRating", "confirm unknown rating");
       await waitFor("same-session reinforcement quiz", () => evaluate(`Boolean(document.querySelector(".reinforcementBadge") && document.querySelector(".flashQuiz"))`));
+      await clickSelector(".flashOptionHint", "show word meaning hints");
       const reinforcementOptionClicked = await evaluate(`(() => {
         const option = Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)"))
           .find((item) => item.textContent.includes("能力"));
@@ -802,7 +805,8 @@ async function main() {
       })()`);
       assert(reinforcementOptionClicked, "Reinforcement dictionary option was not available");
       await waitFor("same-session reinforcement answer", () => evaluate(`Boolean(document.querySelector(".flashRatingActions.reinforcement"))`));
-      await clickSelector(".flashRatingActions.reinforcement .primaryAction", "complete same-session reinforcement");
+      await clickSelector(".flashRatingActions.reinforcement button:last-child", "rate reinforcement");
+      await clickSelector(".flashConfirmRating", "complete same-session reinforcement");
       await waitFor("limited vocabulary session completion", () => evaluate(`Boolean(document.querySelector(".flashCompleteState"))`));
       const completion = await evaluate(`(() => ({
         streak: JSON.parse(localStorage.getItem(${JSON.stringify(storageKeys.streak)}) ?? "{}"),

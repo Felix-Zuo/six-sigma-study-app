@@ -83,6 +83,10 @@ let response = await handler(request("GET", undefined, "", ""));
 assert.equal(response.status, 401); assert.equal(mock.stats.reads, 0); assert.equal(mock.stats.lists, 0);
 assert.equal((await handler(request("GET", undefined, "", "Bearer wrong-long-token-0000"))).status, 401);
 assert.equal((await handler(request("OPTIONS", undefined, "", ""))).status, 204);
+const pairingProbe = await handler(request("GET", undefined, "?connection=check"));
+assert.equal(pairingProbe.status, 200); assert.deepEqual(await pairingProbe.json(), { paired: true });
+assert.equal((await handler(request("GET", undefined, "?connection=check", ""))).status, 401);
+assert.equal(mock.stats.reads + mock.stats.lists, 0, "Pairing must remain available during a storage outage");
 assert.equal((await handler(request("GET", undefined, "", `Bearer ${token}`, "https://untrusted.example"))).status, 403);
 assert.equal((await handler(request("POST", { material: { ...fixture(), id: "../escape" } }))).status, 400);
 assert.equal((await handler(request("POST", { material: { ...fixture(), textEn: 123 } }))).status, 400);
@@ -217,7 +221,7 @@ assert.equal((await createReleaseHandler({ env, manifest: { ...manifest, apkUrl:
 let downloadReads = 0; let emitted = 0;
 const apkSize = 6 * 1024 * 1024;
 const downloadHandler = createDownloadHandler({ env, getBlob: async (pathname, options) => {
-  downloadReads++; assert.equal(pathname, "releases/fly-view-0.11.0.apk"); assert.equal(options.access, "private");
+  downloadReads++; assert.equal(pathname, "releases/fly-view-0.12.0.apk"); assert.equal(options.access, "private");
   return { statusCode: 200, blob: { size: apkSize }, stream: new ReadableStream({ pull(controller) {
     if (emitted >= apkSize) { controller.close(); return; }
     const chunk = new Uint8Array(Math.min(65536, apkSize - emitted)); emitted += chunk.byteLength; controller.enqueue(chunk);

@@ -1,0 +1,21 @@
+.appShell.page-reader .headerActions > button.readerInkToggle {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  color: var(--accent-strong); min-width: 44px;
+}
+.appShell.page-reader .headerActions > button.readerInkToggle[aria-pressed=true] {
+  background: var(--accent); color: var(--accent-text, white);
+}
+.page-reader[data-ink-active=true] { touch-action: pinch-zoom; }
+.page-reader[data-ink-active=true] .readerPanel { cursor: crosshair; }
+.page-reader[data-ink-active=true] .sectionBody { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.readerInkTrail { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 60; overflow: visible; }
+.readerInkTrail path { stroke: var(--accent); stroke-width: 3; stroke-opacity: .85; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.readerInkHint {
+  position: fixed; z-index: 61; bottom: calc(15px + env(safe-area-inset-bottom)); left: 50%;
+  transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px);
+  padding: 10px 16px; border-radius: 20px; color: var(--accent-text, white); background: var(--accent);
+  box-shadow: 0 4px 14px #14254022; font-size: 13px; line-height: 1.45; text-align: center; pointer-events: none;
+}
+@media (max-width: 370px) {
+  .appShell.page-reader .headerActions > .readerInkToggle svg { display: none; }
+}

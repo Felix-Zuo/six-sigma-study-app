@@ -58,3 +58,9 @@ export function personalReadingOutline(parts: PersonalReadingPart[]): ReadingOut
   }
   return entries;
 }
+
+/** Scheduled lessons append speaking questions after the original article. */
+export function readingBodyWords(text: string, daily: boolean): number {
+  const body = daily ? text.split(/^\s*IELTS Speaking Practice\s*$/im, 1)[0] : text;
+  return body.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g)?.length ?? 0;
+}

@@ -28,6 +28,7 @@ android/keystore.properties
 android/local.properties
 
 # Generated content and large source files
+server/private-release/
 private-question-bank/
 apps/reader/public/content/private/
 *.private.json

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.12.0-beta.0] - 2026-12-03
+
+- Introduced a warm editorial palette, four coordinated print illustrations, a dated cover spread and tactile study feedback.
+- Circle a passage or draw beneath words, expand to a sentence or paragraph, and save a quoted favorite that links to the original text.
+- Draw and tap continuous phrase marks across spaces and line breaks. Saved passages remain marked across reading sessions.
+- Add selected words or phrases directly to the vocabulary book. Reopening a word retrieves its saved AI meaning with the source context.
+- Import UTF-8 text and Markdown or paste an article, attach its whole translation and open it immediately.
+- Inspect translation provenance, revise a contextual meaning and compare on-demand explanations without silently aligning an entire translation to selected words.
+- Pause, resume or correct daily active recall. Confirmed ratings use the existing spaced-review scheduler and retain the card’s reading source.
+
 ## [0.11.0-beta.0] - 2026-12-02
 
 - Browse saved morning editions from their illustrated covers and return to the latest reading position.

@@ -1,3 +1,4 @@
+import { exerciseReviewReturn } from "../tests/review-return.browser.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -69,6 +70,16 @@ async function main() {
     return file.replaceAll("\\", "/");
   }
 
+  async function showOptions() {
+    await evaluate(`document.querySelector(".flashOptionHint")?.click()`);
+    await waitFor("recognition hints", () => evaluate(`document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)").length === 4`));
+  }
+
+  async function confirmRating() {
+    await waitFor("pending score", () => evaluate(`Boolean(document.querySelector(".flashConfirmRating"))`));
+    await evaluate(`document.querySelector(".flashConfirmRating").click()`);
+  }
+
   async function startReadyReview(description) {
     // The plan renders before its book and dictionary finish loading. A click
     // on the disabled button is intentionally ignored by the application.
@@ -93,6 +104,9 @@ async function main() {
     const longSource = "Six Sigma as a methodology for process improvement involves a vast library of tools and knowledge, which will be covered throughout this book. This second sentence must not be copied into the study example because it makes the review card unnecessarily long.";
     localStorage.setItem("six-sigma-study:notice-accepted:v1", "true");
     localStorage.setItem("six-sigma-study:active-book:v1", "six-sigma-black-belt");
+    localStorage.setItem("six-sigma-study:active-book:v1","six-sigma-black-belt");
+    localStorage.removeItem("six-sigma-study:reader-position:v1");
+    localStorage.removeItem("six-sigma-study:review-session:v1");
     localStorage.setItem("six-sigma-study:reader-preferences:v1", JSON.stringify({ theme: "light", textScale: "standard" }));
     localStorage.setItem("six-sigma-study:vocab:v1", JSON.stringify([{
       id: "qa-legacy-trial", bookId: "six-sigma-black-belt", bookTitle: "六西格玛黑带培训教材",
@@ -141,6 +155,9 @@ async function main() {
 
   await startReadyReview("initial vocabulary review");
   await waitFor("phrase dictionary quiz", () => evaluate(`document.querySelector(".flashCard h2")?.textContent?.trim() === "trial and error" && Boolean(document.querySelector(".flashQuiz"))`));
+  const firstPrompt = await evaluate(`document.querySelector(".flashQuiz").textContent`);
+  const recallShot = await capture("01-recall-before-reveal");
+  await showOptions();
   const phraseQuiz = await evaluate(`(() => ({
     prompt: document.querySelector(".flashQuiz p")?.textContent?.trim(),
     options: Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)")).map((item) => item.textContent.trim()),
@@ -171,8 +188,22 @@ async function main() {
   })()`);
 
   await evaluate(`Array.from(document.querySelectorAll(".flashRatingActions button")).find((item) => item.querySelector("strong")?.textContent.trim() === "模糊")?.click()`);
+  const noPrematureRating = await evaluate(`JSON.parse(localStorage.getItem("six-sigma-study:vocab:v1")).find(t=>t.id==="qa-legacy-trial").reviewCount === 0`);
+  await evaluate(`document.querySelector(".flashRatingActions button[aria-pressed=true]").click()`);
+  const undone = await evaluate(`!document.querySelector(".flashConfirmRating")`);
+  await evaluate(`Array.from(document.querySelectorAll(".flashRatingActions button")).find(b=>b.textContent.includes("模糊")).click()`);
+  await evaluate(`document.querySelector(".studySessionBar button").click()`);
+  await waitFor("paused plan",()=>evaluate(`document.querySelector(".vocabStartButton")?.textContent.includes("继续上次复习")`));
+  await cdp.send("Page.reload");
+  await waitFor("home after pausing",()=>evaluate(`document.querySelector('[data-app-view]')?.dataset.appView==='home'`));
+  await evaluate(`Array.from(document.querySelectorAll(".mainNavItem")).find(e=>e.textContent.includes("复习")).click()`);
+  await startReadyReview("resume");
+  await waitFor("same answer and rating restored",()=>evaluate(`document.querySelector(".flashCard h2")?.textContent==="trial and error" && document.querySelector(".flashRatingActions button[aria-pressed=true]")?.textContent.includes("模糊")`));
+  const persistedPending = await evaluate(`JSON.parse(localStorage.getItem("six-sigma-study:review-session:v1"))?.pendingRating==="fuzzy"`);
+  await confirmRating();
   await waitFor("throughout quiz", () => evaluate(`document.querySelector(".flashCard h2")?.textContent?.trim() === "throughout" && Boolean(document.querySelector(".flashQuiz"))`));
   const nextCardScrollTop = await evaluate(`document.querySelector(".flashReviewScroller")?.scrollTop`);
+  await showOptions();
   const throughoutQuiz = await evaluate(`Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)")).map((item) => item.textContent.trim())`);
   await evaluate(`document.querySelector(".flashUnknownAction")?.click()`);
   await waitFor("throughout answer", () => evaluate(`Boolean(document.querySelector(".flashAnswer"))`));
@@ -188,7 +219,9 @@ async function main() {
   }))()`);
   const throughoutShot = await capture("02-throughout-short-example-ai");
   await evaluate(`Array.from(document.querySelectorAll(".flashRatingActions button")).find((item) => item.querySelector("strong")?.textContent.trim() === "记得")?.click()`);
+  await confirmRating();
   await waitFor("same-session reinforcement", () => evaluate(`document.querySelector(".flashCard h2")?.textContent?.trim() === "trial and error" && Boolean(document.querySelector(".reinforcementBadge"))`));
+  await showOptions();
   const reinforcement = await evaluate(`(() => ({
     progress: document.querySelector(".studySessionBar > strong")?.textContent?.trim(),
     badge: document.querySelector(".reinforcementBadge")?.textContent?.trim(),
@@ -198,6 +231,7 @@ async function main() {
   await waitFor("reinforcement answer", () => evaluate(`Boolean(document.querySelector(".flashRatingActions.reinforcement"))`));
   const reinforcementShot = await capture("03-same-session-reinforcement");
   await evaluate(`Array.from(document.querySelectorAll(".flashRatingActions.reinforcement button")).find((item) => item.querySelector("strong")?.textContent.trim() === "记得")?.click()`);
+  await confirmRating();
   await waitFor("session summary", () => evaluate(`Boolean(document.querySelector(".flashCompleteState"))`));
   const completion = await evaluate(`(() => ({
     title: document.querySelector(".flashCompleteState h2")?.textContent?.trim(),
@@ -235,6 +269,7 @@ async function main() {
   await waitFor("clock-skew vocabulary plan", () => evaluate(`Boolean(document.querySelector(".vocabStartButton"))`));
   await startReadyReview("clock-skew vocabulary review");
   await waitFor("clock-skew review card", () => evaluate(`document.querySelector(".flashCard h2")?.textContent?.trim().toLocaleLowerCase() === "variation"`));
+  await showOptions();
   const clockSkewQuiz = await evaluate(`(() => ({
     bodyBlank: document.body.innerText.trim().length === 0,
     optionCount: document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)").length,
@@ -245,6 +280,7 @@ async function main() {
   const clockSkewIntervals = await evaluate(`Array.from(document.querySelectorAll(".flashRatingActions button small")).map((item) => item.textContent.trim())`);
   const clockSkewShot = await capture("05-clock-skew-recovery");
   await evaluate(`Array.from(document.querySelectorAll(".flashRatingActions button")).find((item) => item.querySelector("strong")?.textContent.trim() === "记得")?.click()`);
+  await confirmRating();
   await waitFor("clock-skew review completion", () => evaluate(`Boolean(document.querySelector(".flashCompleteState"))`));
   await waitFor("clock-skew schedule persistence", () => evaluate(`(() => {
     const term = JSON.parse(localStorage.getItem("six-sigma-study:vocab:v1") ?? "[]").find((item) => item.id === "qa-clock-skew");
@@ -285,13 +321,14 @@ async function main() {
   const planCopy = await evaluate(`document.querySelector(".vocabPlanHero h2")?.textContent?.trim()`);
   await startReadyReview("reported-regression vocabulary review");
   await waitFor("transit quiz", () => evaluate(`document.querySelector(".flashCard h2")?.textContent?.trim() === "transit"`));
+  await showOptions();
   const transitQuiz = await evaluate(`(() => ({
     options: Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)")).map((item) => item.textContent.trim()),
     noPageHeader: !document.querySelector(".appPageHeader"),
     coreFits: document.querySelector(".flashReviewScroller").scrollHeight <= document.querySelector(".flashReviewScroller").clientHeight + 2
   }))()`);
   const transitShot = await capture("06-transit-unambiguous-quiz");
-  await evaluate(`Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)")).find((item) => item.textContent.includes("经过") && item.textContent.includes("运输"))?.click()`);
+  await evaluate(`Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)")).find((item) => item.textContent.includes("运输途中"))?.click()`);
   await waitFor("transit answer", () => evaluate(`Boolean(document.querySelector(".flashAnswer"))`));
   const transitAnswer = await evaluate(`(() => ({
     example: document.querySelector(".flashExample p[lang='en']")?.textContent?.trim(),
@@ -300,8 +337,10 @@ async function main() {
     verboseCopy: /本轮末尾|目标保持率|真实回忆难度/.test(document.querySelector(".flashReviewPanel")?.textContent ?? "")
   }))()`);
   await evaluate(`Array.from(document.querySelectorAll(".flashRatingActions button")).find((item) => item.querySelector("strong")?.textContent.trim() === "记得")?.click()`);
+  await confirmRating();
   await waitFor("manner quiz", () => evaluate(`document.querySelector(".flashCard h2")?.textContent?.trim() === "manner"`));
-  await evaluate(`Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)")).find((item) => item.textContent.includes("样子"))?.click()`);
+  await showOptions();
+  await evaluate(`Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)")).find((item) => item.textContent.includes("方式"))?.click()`);
   await waitFor("manner answer", () => evaluate(`Boolean(document.querySelector(".flashAnswer"))`));
   const mannerAnswer = await evaluate(`(() => ({
     example: document.querySelector(".flashExample p[lang='en']")?.textContent?.trim(),
@@ -311,7 +350,9 @@ async function main() {
   }))()`);
   const mannerShot = await capture("07-manner-correct-bilingual-example");
   await evaluate(`Array.from(document.querySelectorAll(".flashRatingActions button")).find((item) => item.querySelector("strong")?.textContent.trim() === "记得")?.click()`);
+  await confirmRating();
   await waitFor("multi-word phrase quiz", () => evaluate(`document.querySelector(".flashCard h2")?.textContent?.trim() === "in depth"`));
+  await showOptions();
   const phraseLemmaQuiz = await evaluate(`(() => ({
     title: document.querySelector(".flashCard h2")?.textContent?.trim(),
     options: Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)")).map((item) => item.textContent.trim()),
@@ -319,7 +360,11 @@ async function main() {
   }))()`);
   const phraseLemmaShot = await capture("08-multi-word-phrase-review");
 
+  const reviewReturn = await exerciseReviewReturn({evaluate,waitFor,cdp,startReadyReview,capture});
   const checks = {
+    twoSensesKeyboardAndReturn: reviewReturn.ok,
+    recallBeforeRecognition: firstPrompt.includes("回想") && !firstPrompt.includes("反复试验"),
+    ratingUndoAndResume: noPrematureRating && undone && persistedPending,
     phraseMigrated: migrated?.term === "trial and error" && migrated?.entryKind === "phrase" && migrated?.dictionaryMeaning === "反复试验",
     exactLocationStored: migrated?.sourceStart === 17 && migrated?.sourceEnd === 32 && migrated?.sourceOccurrence === 0,
     staleSourceNotHijacked: staleSource?.term === "scope" && staleSource?.sourceStart === undefined && staleSource?.sourceOccurrence === undefined,
@@ -330,8 +375,8 @@ async function main() {
     intervalPreviews: phraseAnswer.intervalLabels.length === 3 && phraseAnswer.intervalLabels.every(Boolean),
     ratingDock: phraseAnswer.dockVisible && phraseAnswer.dockVisibleAfterScroll && phraseAnswer.bodyScroll === 0,
     phraseLayout: phraseAnswer.horizontalOverflow <= 1,
-    contextNotQuiz: !throughoutQuiz.includes("后续") && throughoutQuiz.every((item) => !item.includes("贯穿全书")),
-    throughoutDictionary: throughoutAnswer.dictionary && throughoutAnswer.dictionary !== "后续" && throughoutAnswer.underlined === "throughout",
+    savedContextPreferred: !throughoutQuiz.includes("后续") && throughoutQuiz.includes("贯穿全书；在全书各处"),
+    throughoutDictionary: throughoutAnswer.dictionary === "贯穿全书；在全书各处" && throughoutAnswer.underlined === "throughout",
     shortBilingualExample: throughoutAnswer.exampleLength <= 104 && throughoutAnswer.translationLength <= 72,
     aiPersisted: throughoutAnswer.aiMeaning === "贯穿全书；在全书各处" && throughoutAnswer.aiTranslation.some((item) => item.includes("自始至终")),
     throughoutDockAndLayout: throughoutAnswer.dockVisible && throughoutAnswer.horizontalOverflow <= 1 && nextCardScrollTop === 0,
@@ -344,15 +389,15 @@ async function main() {
     clockSkewIntervals: clockSkewIntervals.length === 3 && clockSkewIntervals.every(Boolean),
     clockSkewScheduleHealed: clockSkewPersisted?.reviewHistory?.length === 1 && Date.parse(clockSkewPersisted.reviewCard?.lastReview) <= Date.now() + 5_000,
     dailyPlanMigrated: migratedDailyPlan?.planVersion === 2 && migratedDailyPlan?.baseGoal === 20 && migratedDailyPlan?.goal === 20 && planCopy === "3 个待复习",
-    transitSingleCorrectOption: transitQuiz.options.some((item) => item.includes("经过") && item.includes("通行") && item.includes("运输")) && transitQuiz.options.filter((item) => /经过|通行|运输/.test(item)).length === 1,
+    transitSingleCorrectOption: transitQuiz.options.some((item) => item.includes("运输途中")) && transitQuiz.options.filter((item) => /经过|通行|运输/.test(item)).length === 1,
     transitTableContext: transitAnswer.example === "Decorative touch is centered on food product and stable so it won't fall off in transit." && transitAnswer.translation.includes("运输途中"),
     compactResponsiveSession: transitQuiz.noPageHeader && transitQuiz.coreFits && transitAnswer.coreFits && mannerAnswer.coreFits && !transitAnswer.verboseCopy,
     mannerBilingualAlignment: mannerAnswer.example === "Product reaches the right customer in a timely manner." && mannerAnswer.translation === "产品及时送达正确的客户。" && !/西格玛水平|领导层/.test(mannerAnswer.translation),
-    phraseEntryPreserved: phraseLemmaQuiz.title === "in depth" && phraseLemmaQuiz.options.includes("深入地") && !phraseLemmaQuiz.bodyBlank
+    phraseEntryPreserved: phraseLemmaQuiz.title === "in depth" && phraseLemmaQuiz.options.some(item=>item.includes("深入地")) && !phraseLemmaQuiz.bodyBlank
   };
   const ok = Object.values(checks).every(Boolean);
   cdp.close();
-  console.log(JSON.stringify({ ok, checks, migrated, staleSource, phraseQuiz, phraseAnswer, throughoutQuiz, throughoutAnswer, nextCardScrollTop, reinforcement, completion, clockSkewQuiz, clockSkewIntervals, clockSkewPersisted, migratedDailyPlan, planCopy, transitQuiz, transitAnswer, mannerAnswer, phraseLemmaQuiz, screenshots: { vocabHomeShot, quizShot, phraseShot, throughoutShot, reinforcementShot, completionShot, clockSkewShot, transitShot, mannerShot, phraseLemmaShot } }, null, 2));
+  console.log(JSON.stringify({ ok, checks, reviewReturn, migrated, staleSource, phraseQuiz, phraseAnswer, throughoutQuiz, throughoutAnswer, nextCardScrollTop, reinforcement, completion, clockSkewQuiz, clockSkewIntervals, clockSkewPersisted, migratedDailyPlan, planCopy, transitQuiz, transitAnswer, mannerAnswer, phraseLemmaQuiz, screenshots: { vocabHomeShot, recallShot, quizShot, phraseShot, throughoutShot, reinforcementShot, completionShot, clockSkewShot, transitShot, mannerShot, phraseLemmaShot } }, null, 2));
   if (!ok) process.exit(2);
 }
 

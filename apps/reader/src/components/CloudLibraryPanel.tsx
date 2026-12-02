@@ -44,8 +44,9 @@ export function CloudLibraryPanel({ onChanged, initialPairingCode }: CloudLibrar
   }
   async function connect() {
     try {
-      await connectPersonalLibrary(pairingCode);
-      if (mounted.current) { setConnected(true); setPairingCode(""); }
+      await connectPersonalLibrary(pairingCode, () => {
+        if (mounted.current) { setConnected(true); setPairingCode(""); setMessage("配对成功，可以安装软件更新。"); }
+      });
       onChanged();
     } finally {
       const saved = await getSavedConnection();

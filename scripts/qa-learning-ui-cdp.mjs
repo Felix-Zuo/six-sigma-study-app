@@ -148,6 +148,7 @@ async function main() {
   await waitFor("vocabulary dictionary ready", () => evaluate(`document.querySelector(".vocabStartButton")?.disabled === false`));
   await evaluate(`document.querySelector(".vocabStartButton")?.click()`);
   await waitFor("direct retrieval quiz", () => evaluate(`Boolean(document.querySelector(".flashCard .flashQuiz"))`));
+  await evaluate(`document.querySelector(".flashOptionHint").click()`);
   const flashQuiz = await evaluate(`(() => ({
     term: document.querySelector(".flashCard h2")?.textContent?.trim(),
     options: Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)"))
@@ -179,12 +180,15 @@ async function main() {
   mark("captured dictionary answer");
   await evaluate(`Array.from(document.querySelectorAll(".flashRatingActions button"))
     .find((item) => item.querySelector("strong")?.textContent.trim() === "忘记")?.click()`);
+  await evaluate(`document.querySelector(".flashConfirmRating").click()`);
   await waitFor("same-session reinforcement", () => evaluate(`Boolean(document.querySelector(".reinforcementBadge") && document.querySelector(".flashQuiz"))`));
+  await evaluate(`document.querySelector(".flashOptionHint").click()`);
   await evaluate(`Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)"))
     .find((item) => item.textContent.includes("范围"))?.click()`);
   await waitFor("reinforcement answer", () => evaluate(`Boolean(document.querySelector(".flashRatingActions.reinforcement"))`));
   await evaluate(`Array.from(document.querySelectorAll(".flashRatingActions.reinforcement button"))
     .find((item) => item.querySelector("strong")?.textContent.trim() === "记得")?.click()`);
+  await evaluate(`document.querySelector(".flashConfirmRating").click()`);
   await waitFor("review completion", () => evaluate(`Boolean(document.querySelector(".flashCompleteState"))`));
   mark("completed review reinforcement");
   const reviewedTerm = await evaluate(`JSON.parse(localStorage.getItem("six-sigma-study:vocab:v1") ?? "[]")[0]`);

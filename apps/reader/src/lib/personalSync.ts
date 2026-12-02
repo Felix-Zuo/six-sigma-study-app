@@ -289,16 +289,18 @@ async function cancelRunningSync(): Promise<void> {
   for (const controller of materialRequests) controller.abort();
   if (inFlight) await inFlight.catch(() => undefined);
 }
-export async function connectPersonalLibrary(code: string): Promise<PersonalSyncResult> {
+export async function connectPersonalLibrary(code: string, onPaired?: () => void): Promise<PersonalSyncResult> {
   const connection = parsePairingCode(code);
   const controller = new AbortController();
   // Verify credentials before replacing a working connection. No private data is uploaded here.
-  const response = await request(connection, "/api/materials", "GET", undefined, controller.signal);
+  const response = await request(connection, "/api/materials?connection=check", "GET", undefined, controller.signal);
   if (response.status !== 200) throw new PersonalSyncError("auth", "配对未成功，请重新复制个人空间提供的配对码。");
-  validatePage(response.data);
+  // Older endpoints return their normal list for unrecognized query parameters.
+  if (response.data.paired !== true) validatePage(response.data);
   await cancelRunningSync();
   try { await saveSavedConnection(connection); }
   catch { publish({ phase: "error", message: "连接信息未能保存，请重新连接。" }); throw new PersonalSyncError("network", "连接信息未能保存，请重新连接。"); }
+  onPaired?.();
   return syncPersonalLibrary();
 }
 export async function disconnectPersonalLibrary(): Promise<void> {

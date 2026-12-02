@@ -19,6 +19,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.crypto.Cipher;
@@ -42,6 +43,27 @@ public class NativeDeepSeekAssistantPlugin extends Plugin {
     private static final int READ_TIMEOUT_MS = 45000;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    private static final class ActiveRequest {
+        private boolean cancelled;
+        private HttpURLConnection connection;
+        synchronized void attach(HttpURLConnection value) {
+            if (cancelled) throw new IllegalStateException("本次查询已取消");
+            connection = value;
+        }
+        synchronized void cancel() {
+            cancelled = true;
+            if (connection != null) connection.disconnect();
+        }
+    }
+    private final ConcurrentHashMap<String, ActiveRequest> readingRequests = new ConcurrentHashMap<>();
+
+    @PluginMethod
+    public void cancelRequest(PluginCall call) {
+        ActiveRequest request = readingRequests.get(call.getString("requestId", ""));
+        if (request != null) request.cancel();
+        call.resolve();
+    }
 
     private SharedPreferences preferences() {
         return getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -153,7 +175,7 @@ public class NativeDeepSeekAssistantPlugin extends Plugin {
         executor.execute(() -> {
             try {
                 String apiKey = requireApiKey();
-                String responseText = executeRequest("GET", MODELS_URL, null, apiKey);
+                String responseText = executeRequest("GET", MODELS_URL, null, apiKey, null);
                 JSONObject payload = new JSONObject(responseText);
                 JSONArray models = payload.optJSONArray("data");
                 JSObject response = new JSObject();
@@ -183,16 +205,21 @@ public class NativeDeepSeekAssistantPlugin extends Plugin {
             call.reject("DeepSeek 请求格式无效");
             return;
         }
+        String requestId = call.getString("requestId", "");
+        ActiveRequest active = new ActiveRequest();
+        if (!requestId.isEmpty()) readingRequests.put(requestId, active);
         executor.execute(() -> {
             try {
                 String apiKey = requireApiKey();
-                String responseText = executeRequest("POST", COMPLETIONS_URL, requestJson, apiKey);
+                String responseText = executeRequest("POST", COMPLETIONS_URL, requestJson, apiKey, active);
                 JSObject response = new JSObject();
                 response.put("responseJson", responseText);
                 response.put("responseSha256", sha256(responseText));
                 resolve(call, response);
             } catch (Exception error) {
-                reject(call, safeError(error));
+                reject(call, error instanceof java.net.SocketTimeoutException ? "DeepSeek 请求超时，请检查网络后重试" : safeError(error));
+            } finally {
+                if (!requestId.isEmpty()) readingRequests.remove(requestId, active);
             }
         });
     }
@@ -205,38 +232,42 @@ public class NativeDeepSeekAssistantPlugin extends Plugin {
         return apiKey;
     }
 
-    private String executeRequest(String method, String endpoint, String body, String apiKey) throws Exception {
+    private String executeRequest(String method, String endpoint, String body, String apiKey, ActiveRequest active) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(endpoint).openConnection();
-        connection.setInstanceFollowRedirects(false);
-        connection.setRequestMethod(method);
-        connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-        connection.setReadTimeout(READ_TIMEOUT_MS);
-        connection.setRequestProperty("Accept", "application/json");
-        connection.setRequestProperty("Authorization", "Bearer " + apiKey);
-        if (body != null) {
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            try (OutputStream output = connection.getOutputStream()) {
-                output.write(body.getBytes(StandardCharsets.UTF_8));
-            }
-        }
-        int status = connection.getResponseCode();
-        InputStream stream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
-        String responseText = readStream(stream);
-        connection.disconnect();
-        if (status < 200 || status >= 300) {
-            String detail = "HTTP " + status;
-            try {
-                String upstream = new JSONObject(responseText).optJSONObject("error").optString("message", "");
-                if (!upstream.isEmpty()) {
-                    detail += "：" + upstream;
+        try {
+            if (active != null) active.attach(connection);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestMethod(method);
+            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            connection.setReadTimeout(READ_TIMEOUT_MS);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Authorization", "Bearer " + apiKey);
+            if (body != null) {
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(body.getBytes(StandardCharsets.UTF_8));
                 }
-            } catch (Exception ignored) {
-                // Arbitrary upstream HTML is intentionally not exposed.
             }
-            throw new IllegalStateException("DeepSeek 请求失败：" + detail);
+            int status = connection.getResponseCode();
+            InputStream stream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
+            String responseText = readStream(stream);
+            if (status < 200 || status >= 300) {
+                String detail = "HTTP " + status;
+                try {
+                    String upstream = new JSONObject(responseText).optJSONObject("error").optString("message", "");
+                    if (!upstream.isEmpty()) {
+                        detail += "：" + upstream;
+                    }
+                } catch (Exception ignored) {
+                    // Arbitrary upstream HTML is intentionally not exposed.
+                }
+                throw new IllegalStateException("DeepSeek 请求失败：" + detail);
+            }
+            return responseText;
+        } finally {
+            connection.disconnect();
         }
-        return responseText;
     }
 
     private String readStream(InputStream stream) throws Exception {

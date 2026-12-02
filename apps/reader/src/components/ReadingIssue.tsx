@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { PersonalMaterial } from '../lib/personalLibrary';
+import { readingBodyWords } from '../lib/personalReading';
 import './StudyEdition.css';
 
 const issueCovers = ['fold', 'flight', 'tide', 'cloth'];
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', month: 'long', day: 'numeric' });
 
 function issueInformation(article: PersonalMaterial) {
-  const words = article.textEn.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g)?.length || 0;
+  const words = readingBodyWords(article.textEn, true);
   const count = article.terms.length;
   return [
     words > 0 ? `${words} 词` : '',
@@ -58,12 +59,17 @@ export function ReadingIssue({ today, article, pastIssues, status, canRetry, unp
           gestureMoved.current = true; step(delta < 0 ? 1 : -1);
         }
       }}>
-      <img key={cover} className="issue-art" src={`/covers/${cover}.webp`} width="627" height="627" alt="" draggable={false}/>
-      <div className="issue-shade" aria-hidden="true"/>
-      <div className="issue-dateline"><span>{label}</span><time dateTime={date}>{dateFormat.format(timestamp)}</time></div>
+      <div className="issue-frontis">
+        <div className="issue-dateline"><span>{label}</span>
+          <time dateTime={date} aria-label={dateFormat.format(timestamp)}>
+            <b aria-hidden="true">{date.slice(8)}</b><small aria-hidden="true">{Number(date.slice(5, 7))} 月</small>
+          </time>
+        </div>
+        <img key={cover} className="issue-art" src={`/covers/${cover}.webp`} width="627" height="627" alt="" draggable={false}/>
+      </div>
       <div className="issue-type" key={date} aria-live="polite">
         <h2>{issue?.title || '每日晨读'}</h2>
-        <p className="issue-meta" role="status">{issue ? issueInformation(issue) : status}</p>
+        <div className="issue-colophon"><p className="issue-meta" role="status">{issue ? issueInformation(issue) : status}</p>
         {buttonLabel && <button className="fv-daily-learning-primary issue-read" type="button" disabled={busy}
           onPointerDown={() => { gestureMoved.current = false; }}
           onClick={event => {
@@ -71,7 +77,7 @@ export function ReadingIssue({ today, article, pastIssues, status, canRetry, unp
             if (issue || !unpaired) onOpen(date); else onConnect();
           }}>
           {busy ? '正在打开' : buttonLabel}<ArrowRight size={17} aria-hidden="true"/>
-        </button>}
+        </button>}</div>
       </div>
     </div>
     {dates.length > 1 && <nav className="issue-archive" aria-label="晨读往期">

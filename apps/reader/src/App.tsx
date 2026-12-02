@@ -9,6 +9,7 @@ import { getSavedConnection } from "./lib/appUpdates";
 import { StudyHome, StudyChat, PersonalLibraryView, MemoryManager, type LibraryBrowseState } from "./components/PersonalWorkspace";
 import { personalReadingParts, personalReadingLabel, personalReadingOutline } from "./lib/personalReading";
 import "./components/ReaderExperience.css";
+import { ReaderInkTool, cancelReaderInk } from "./components/ReaderInkTool";
 import { DailyLearning, dailyLearningCancelOpenEvent, type DailyLearningRequest } from "./components/DailyLearning";
 import { parseDailyReminderLink } from "./lib/dailyReminders";
 import { parseBackgroundDeliveryLink } from "./lib/nativeBackgroundSync";
@@ -23,6 +24,7 @@ import { startDailyLearningAutoSync } from "./lib/dailyLearningSync";
 import { bundledAppVersion, getAvailableAppUpdate } from "./lib/appUpdates";
 import { listPersonalMaterials, materialToBookManifest, materialToManual, personalLibraryChangedEvent, type PersonalMaterial } from "./lib/personalLibrary";
 import { findPhraseCardAtRange, findPhraseCardRanges, type PhraseCardRange } from "./lib/phraseCards";
+import { usePassageUnderlines } from "./lib/usePassageUnderlines";
 import { PhraseUsage } from "./components/PhraseUsage";
 import {
   ArrowLeft,
@@ -49,8 +51,9 @@ import {
   UserRound,
   Volume2
 } from "lucide-react";
-import { normalizeLookup, tokenizeEnglish } from "./lib/tokenize";
+import { normalizeLookup, tokenizeEnglish, type Token } from "./lib/tokenize";
 import {
+  sentenceAtOffset,
   compactStudyExample,
   compactStudyTranslation,
   isReliableStudyTranslation,
@@ -72,9 +75,17 @@ import {
   scheduleTermReview,
   type SavedTerm
 } from "./lib/vocabStore";
+import { sentenceOccurrence, contextWithSavedMeaning, findSavedTerm, matchesSavedContext, savedAiMeaning, savedPhraseAtOffset } from "./lib/savedMeaning";
 import { type ReviewOutcome } from "./lib/reviewScheduler";
+import { newReviewSession, nextReviewCard, persistReviewSession, readReviewSession, reviewSessionKey } from "./lib/reviewSession";
+import "./components/ReviewSession.css";
 import { loadReaderPosition, loadReaderPositions, persistReaderPosition, type ReaderPosition, type ReaderPositionMap } from "./lib/readerPositionStore";
 import { loadSavedNotes, persistSavedNotes, type SavedNote } from "./lib/noteStore";
+import { capturePassage, expandPassage, resolvePassageRanges, samePassage, type PassageQuote } from "./lib/readerPassage";
+import "./components/PassageActions.css";
+import "./components/LookupPaper.css";
+import { MeaningEditor } from "./components/MeaningEditor";
+import { excerptContext, readRevision, readingRevisionId, sameExcerpt, writeRevision } from "./lib/translationScope";
 import { loadSavedFavorites, persistSavedFavorites, type SavedFavorite } from "./lib/favoriteStore";
 import {
   loadDailyStats,
@@ -248,6 +259,8 @@ type ManualData = {
 };
 
 type ActiveLookup = {
+  userMeaning?: string;
+  exactSelection?: boolean;
   phraseCard?: PersonalMaterial["terms"][number];
   query: string;
   entry: TermEntry;
@@ -284,7 +297,7 @@ type AiLookupState = {
 type AiAssistBase = {
   cacheId: string;
   sourceLabel: string;
-  status: "needs-key" | "loading" | "ready" | "error";
+  status: "needs-key" | "loading" | "ready" | "error" | "available";
   message?: string;
   model?: string;
   fromCache?: boolean;
@@ -296,6 +309,10 @@ type ActiveAiAssist =
       kind: "reading";
       input: DeepSeekReadingInput;
       excerpt: string;
+      supplied?: string;
+      userTranslation?: string;
+      revisionId: string;
+      moreTranslationExists: boolean;
       result?: ReadingAssistResult;
     })
   | (AiAssistBase & {
@@ -310,6 +327,7 @@ type ReadingAiAssist = Extract<ActiveAiAssist, { kind: "reading" }>;
 type QuestionAiAssist = Extract<ActiveAiAssist, { kind: "question" }>;
 
 type SelectedPhrase = {
+  quote: PassageQuote;
   text: string;
   page: number;
   sectionId: string;
@@ -326,7 +344,7 @@ type BookFilter = "all" | string;
 type VocabSort = "recent" | "due" | "page";
 type VocabPageMode = "plan" | "library";
 type VocabCollectionFilter = "all" | "manual" | "question" | "mastered";
-type FlashReviewStage = "quiz" | "answer" | "complete";
+
 type FlashAiStatus = "idle" | "loading" | "ready" | "error";
 type FlashQuizOption = {
   value: string;
@@ -335,6 +353,7 @@ type FlashQuizOption = {
 type NotesSort = "updated" | "page";
 type FavoritesSort = "recent" | "page";
 type SourceAnchor = {
+  quote?: PassageQuote;
   bookId: string;
   chapterId?: string;
   page: number;
@@ -516,11 +535,11 @@ function formatNextReview(term: SavedTerm): string {
     return "今天待复习";
   }
   const date = new Date(term.nextReviewAt);
-  return `下次 ${date.getMonth() + 1}/${date.getDate()}`;
+  return `下次 ${new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(date)}`;
 }
 
 function savedTermDictionaryMeaning(term: SavedTerm, liveDictionaryMeaning?: string): string {
-  return liveDictionaryMeaning || term.dictionaryMeaning || term.translation;
+  return term.userMeaning || savedAiMeaning(term) || (term.contextMeaning && term.contextMeaning !== "暂无可靠语境义" ? term.contextMeaning : "") || liveDictionaryMeaning || term.dictionaryMeaning || term.translation;
 }
 
 function quizMeaningParts(value: string): string[] {
@@ -737,50 +756,21 @@ function readableBlockText(block: ContentBlock | undefined): string {
 function alignedBlockTranslation(
   section: LessonSection | undefined,
   blockId: string | undefined,
-  page: number,
+  _page: number,
   contextGlosses?: Record<string, ContextBlockGloss>,
   sourceText?: string
 ): string | undefined {
-  const sourceBlock = section?.content.en.find((block) => block.id === blockId);
-  if (sourceBlock?.kind === "table" && sourceText) {
-    const sourceKey = sourceText.replace(/\s+/g, " ").trim().toLocaleLowerCase();
-    const coordinates = sourceBlock.rows?.flatMap((row, rowIndex) =>
-      row.map((cell, cellIndex) => ({
-        rowIndex,
-        cellIndex,
-        key: cell.replace(/\s+/g, " ").trim().toLocaleLowerCase()
-      }))
-    )
-      .filter((cell) => cell.key.length >= 8 && (
-        cell.key === sourceKey || sourceKey.includes(cell.key) || cell.key.includes(sourceKey)
-      ))
-      .sort((left, right) => right.key.length - left.key.length)[0];
-    if (coordinates) {
-      const englishTables = section?.content.en.filter((block) => block.kind === "table") ?? [];
-      const chineseTables = section?.content.zh.filter((block) => block.kind === "table") ?? [];
-      const tableIndex = Math.max(0, englishTables.findIndex((block) => block.id === blockId));
-      const translatedCell = chineseTables[tableIndex]?.rows?.[coordinates.rowIndex]?.[coordinates.cellIndex]?.trim();
-      if (translatedCell) return translatedCell;
-    }
+  const block = section?.content.en.find(item => item.id === blockId);
+  const gloss = blockId && contextGlosses?.[blockId];
+  if (gloss) {
+    const aligned = gloss.sentences?.find(item => item.confidence !== "low" && sameExcerpt(sourceText, item.source));
+    if (aligned?.translation) return aligned.translation;
+    if (sameExcerpt(sourceText, block?.text)) return gloss.translation?.trim() || undefined;
   }
-  const verifiedTranslation = blockId ? contextGlosses?.[blockId]?.translation?.trim() : undefined;
-  if (verifiedTranslation) {
-    return verifiedTranslation;
-  }
-  if (!section) {
-    return undefined;
-  }
-  const enBlocks = section.content.en.filter((block) => block.kind !== "image" && readableBlockText(block));
-  const zhBlocks = section.content.zh.filter((block) => block.kind !== "image" && readableBlockText(block));
-  if (zhBlocks.length === 0) {
-    return undefined;
-  }
-  const enIndex = Math.max(0, enBlocks.findIndex((block) => block.id === blockId));
-  const proportionalIndex = enBlocks.length > 1
-    ? Math.round((enIndex / Math.max(1, enBlocks.length - 1)) * Math.max(0, zhBlocks.length - 1))
-    : 0;
-  const samePage = zhBlocks.filter((block) => block.page === page);
-  return readableBlockText(zhBlocks[proportionalIndex] ?? samePage[0]) || undefined;
+  // Personal imports contain two full texts. A shorter range has no implied alignment.
+  if (section?.content.en.length === 1 && section.content.zh.length === 1 &&
+    sameExcerpt(sourceText, block?.text)) return section.content.zh[0].text?.trim() || undefined;
+  return undefined;
 }
 
 function focusWordToken(target: HTMLElement) {
@@ -792,6 +782,7 @@ function focusWordToken(target: HTMLElement) {
 }
 
 function handleWordTokenKeyDown(event: KeyboardEvent<HTMLSpanElement>, activate: () => void) {
+  if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
     event.stopPropagation();
@@ -843,59 +834,61 @@ function InlineReaderText({
   keyboardEntry?: boolean;
   onLookup: LookupTextHandler;
 }) {
-  const tokens = useMemo(() => {
-    if (language !== "en") {
-      return [];
+  const runs = useMemo(() => {
+    type Run = Token | { kind: "phrase"; text: string; start: number; end: number; tokens: Token[] };
+    const result: Run[] = [];
+    if (language !== "en") return result;
+    let cursor = 0;
+    function appendPlain(end: number) {
+      for (const token of tokenizeEnglish(text.slice(cursor, end))) {
+        result.push({ ...token, start: sourceOffset + cursor + token.start, end: sourceOffset + cursor + token.end });
+      }
     }
-    return tokenizeEnglish(text);
-  }, [language, text]);
-
-  const marked = useMemo(() => {
-    const marks = new Map<number, string>();
-    if (!phraseRanges?.length) return marks;
-    let index = 0;
-    for (const token of tokens) {
-      while (index < phraseRanges.length && phraseRanges[index].end <= token.start + sourceOffset) index++;
-      const range = phraseRanges[index];
-      if (range && range.start <= token.start + sourceOffset && token.end + sourceOffset <= range.end) marks.set(token.start, range.text);
+    for (const range of phraseRanges ?? []) {
+      const start = range.start - sourceOffset;
+      const end = range.end - sourceOffset;
+      if (start >= text.length) break;
+      if (start < cursor || end > text.length) continue;
+      appendPlain(start);
+      const phrase = text.slice(start, end);
+      result.push({ kind: "phrase", text: phrase, start: range.start, end: range.end, tokens: tokenizeEnglish(phrase) });
+      cursor = end;
     }
-    return marks;
-  }, [phraseRanges, tokens, sourceOffset]);
+    appendPlain(text.length);
+    return result;
+  }, [language, phraseRanges, sourceOffset, text]);
 
-  if (language !== "en") {
-    return <>{text}</>;
-  }
+  if (language !== "en") return <>{text}</>;
 
-  const firstWordIndex = tokens.findIndex((token) => token.kind === "word");
-
-  return (
-    <span>
-      {tokens.map((token, index) =>
-        token.kind === "word" ? (
-          <span
-            key={token.id}
-            className={marked.has(token.start) ? "wordToken fv-phrase-mark" : "wordToken"}
-            role="button"
-            tabIndex={keyboardEntry && index === firstWordIndex ? 0 : -1}
-            aria-label={marked.has(token.start) ? `查看表达 ${marked.get(token.start)} 的用法` : `查询 ${token.text} 的释义`}
-            data-source-start={token.start + sourceOffset}
-            data-source-end={token.end + sourceOffset}
-            onClick={(event) => {
-              focusWordToken(event.currentTarget);
-              onLookup(token.text, page, sectionId, blockId, sourceText, token.start + sourceOffset, token.end + sourceOffset);
-            }}
-            onKeyDown={(event) => handleWordTokenKeyDown(event, () =>
-              onLookup(token.text, page, sectionId, blockId, sourceText, token.start + sourceOffset, token.end + sourceOffset)
-            )}
-          >
-            {token.text}
-          </span>
-        ) : (
-          <span key={token.id} className={marked.has(token.start) ? "fv-phrase-mark" : undefined}>{token.text}</span>
-        )
-      )}
-    </span>
-  );
+  const firstAction = runs.find(run => run.kind === "word" || run.kind === "phrase");
+  return <span>{runs.map(run => {
+    if (run.kind !== "word" && run.kind !== "phrase") return run.text;
+    const phrase = run.kind === "phrase";
+    const activate = () => onLookup(run.text, page, sectionId, blockId, sourceText, run.start, run.end);
+    return <span key={run.start} className={phrase ? "wordToken fv-phrase-mark" : "wordToken"}
+      role="button" tabIndex={keyboardEntry && run === firstAction ? 0 : -1}
+      aria-label={phrase ? `查看表达 ${run.text} 的用法` : `查询 ${run.text} 的释义`}
+      data-phrase-start={phrase ? run.start : undefined}
+      data-source-start={phrase ? undefined : run.start} data-source-end={phrase ? undefined : run.end}
+      onClick={event => {
+        const selection = window.getSelection();
+        if (selection?.rangeCount && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return;
+        focusWordToken(event.currentTarget);
+        // A saved expression may be nested inside an authored one. Keep the
+        // actual word hit for resolution; spaces and keyboard select the whole.
+        const hit = phrase && event.target instanceof Element ? event.target.closest<HTMLElement>("[data-source-start]") : null;
+        if (hit && event.currentTarget.contains(hit)) {
+          onLookup(hit.textContent ?? run.text, page, sectionId, blockId, sourceText,
+            Number(hit.dataset.sourceStart), Number(hit.dataset.sourceEnd));
+        } else activate();
+      }}
+      onKeyDown={event => handleWordTokenKeyDown(event, activate)}>
+      {run.kind === "phrase" ? run.tokens.map(token => token.kind === "word"
+        ? <span key={token.start} className="wordToken" data-source-start={run.start + token.start}
+            data-source-end={run.start + token.end}>{token.text}</span>
+        : token.text) : run.text}
+    </span>;
+  })}</span>;
 }
 
 function InlineQuestionText({
@@ -1036,6 +1029,12 @@ export function App() {
   const [contextCorrectionBundle, setContextCorrectionBundle] = useState<ContextCorrectionBundle>(() =>
     loadContextCorrectionBundle(defaultBookId, "0.2.0")
   );
+  const [passageMessage, setPassageMessage] = useState("");
+  useEffect(() => {
+    if (!passageMessage) return;
+    const timer = window.setTimeout(() => setPassageMessage(""), 3200);
+    return () => window.clearTimeout(timer);
+  }, [passageMessage]);
   const [selectedPhrase, setSelectedPhrase] = useState<SelectedPhrase | null>(null);
   const [savedTerms, setSavedTerms] = useState<SavedTerm[]>(() => loadSavedTerms());
   const [savedNotes, setSavedNotes] = useState<SavedNote[]>(() => loadSavedNotes());
@@ -1066,16 +1065,12 @@ export function App() {
   const [favoritesSort, setFavoritesSort] = useState<FavoritesSort>("recent");
   const [vocabExportMessage, setVocabExportMessage] = useState("");
   const [flashReviewActive, setFlashReviewActive] = useState(false);
-  const [flashReviewIndex, setFlashReviewIndex] = useState(0);
-  const [flashReviewStage, setFlashReviewStage] = useState<FlashReviewStage>("quiz");
-  const [flashSessionIds, setFlashSessionIds] = useState<string[]>([]);
-  const [flashSessionSize, setFlashSessionSize] = useState(0);
-  const [flashSessionCompletedIds, setFlashSessionCompletedIds] = useState<string[]>([]);
-  const [flashSessionRequeues, setFlashSessionRequeues] = useState<Record<string, number>>({});
-  const [flashSessionOutcomes, setFlashSessionOutcomes] = useState<Record<string, ReviewOutcome>>({});
-  const [flashSessionReviewed, setFlashSessionReviewed] = useState(0);
-  const [flashSessionGoal, setFlashSessionGoal] = useState(0);
-  const [flashQuizSelection, setFlashQuizSelection] = useState("");
+  const [flashSession, setFlashSession] = useState(() => readReviewSession(new Set(savedTerms.map(term => term.id))));
+  const { index: flashReviewIndex, stage: flashReviewStage, ids: flashSessionIds, size: flashSessionSize,
+    outcomes: flashSessionOutcomes, selection: flashQuizSelection } = flashSession;
+  const flashSessionReviewed = Object.keys(flashSessionOutcomes).length;
+  const hasPausedReview = flashSessionSize > 0 && flashReviewStage !== "complete";
+  const ratingLock = useRef(false);
   const [flashAiStatus, setFlashAiStatus] = useState<FlashAiStatus>("idle");
   const [flashAiMessage, setFlashAiMessage] = useState("");
   const [pronunciationMessage, setPronunciationMessage] = useState("");
@@ -1116,13 +1111,14 @@ export function App() {
   const savedScrollLockRef = useRef(0);
   const sheetDragRef = useRef<{ startY: number; startHeight: number; currentHeight: number } | null>(null);
   const aiRequestRef = useRef(0);
+  const lookupAbort = useRef<AbortController | null>(null);
+  const readingAbort = useRef<AbortController | null>(null);
   const aiStudyRequestRef = useRef(0);
   const examSubmissionRef = useRef(false);
   const transitionOwnerRef = useRef(0);
   const transitionCleanupRef = useRef<(() => void) | null>(null);
   const transitionOriginViewRef = useRef<AppView | null>(null);
   const nativeBackHandlerRef = useRef<(canGoBack: boolean) => void>(() => undefined);
-  const lastNativeBackDispatchRef = useRef(0);
   const saveReadingPositionRef = useRef<() => void>(() => {});
   const overlayPanelRef = useRef<HTMLElement | null>(null);
   const overlayReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -1149,6 +1145,7 @@ export function App() {
     : [], [personalBook]);
   const currentBookTitleZh = getBookTitle(activeBook, "zh");
   const lesson = manual?.chapters.find((chapter) => chapter.id === activeChapterId) ?? manual?.chapters[0];
+  usePassageUnderlines(readerRef, view === "reader" && !manualLoading, savedFavorites, currentBookId, lesson?.chapter, language);
   const activeSection = lesson?.sections.find((section) => section.id === activeSectionId) ?? lesson?.sections[0];
   const personalParts = useMemo(() => personalBook
     ? personalReadingParts(language === "en" ? personalBook.textEn : personalBook.textZh, personalBook.title)
@@ -1167,7 +1164,7 @@ export function App() {
   useEffect(() => {
     if (termIndex.size === 0) return;
     setActiveLookup((lookup) => {
-      if (!lookup || lookup.entry.translation !== "待完善") return lookup;
+      if (!lookup || lookup.exactSelection || lookup.entry.translation !== "待完善") return lookup;
       const target = resolveDictionaryTarget(
         lookup.query,
         lookup.sourceText,
@@ -1180,9 +1177,10 @@ export function App() {
       if (!entry) return lookup;
       const baseContext = resolveContextExplanation({
         query: target?.query || lookup.query,
+        personal: Boolean(personalBook),
         dictionaryTranslation: entry.translation,
         partOfSpeech: entry.partOfSpeech,
-        sourceText: lookup.sourceText,
+        sourceText: sentenceAtOffset(lookup.sourceText, lookup.sourceStart, lookup.sourceEnd),
         sourceTranslation: lookup.sourceTranslation
       });
       return {
@@ -1244,7 +1242,7 @@ export function App() {
     const searched = query
       ? source.filter((item) =>
           normalizeLookup(
-            `${item.term} ${item.translation} ${item.contextMeaning ?? ""} ${item.contextExplanation ?? ""} ` +
+            `${item.term} ${item.translation} ${item.userMeaning ?? ""} ${item.aiContextMeaning ?? ""} ${item.contextMeaning ?? ""} ${item.contextExplanation ?? ""} ` +
             `${item.sourceText} ${item.sourceTranslation ?? ""} ${item.chapterTitle} ${item.sourceDomain ?? ""}`
           ).includes(query)
         )
@@ -1275,11 +1273,11 @@ export function App() {
     });
   }, [savedNotes, studyBookFilter, notesQuery, notesSort]);
   const filteredFavorites = useMemo(() => {
-    const query = normalizeLookup(favoritesQuery);
+    const query = favoritesQuery.trim().normalize("NFKC").toLocaleLowerCase();
     const source = savedFavorites.filter((item) => studyBookFilter === "all" || item.bookId === studyBookFilter);
     const searched = query
       ? source.filter((item) =>
-          normalizeLookup(`${item.title} ${item.note ?? ""} ${item.chapterTitle} ${item.sectionId}`).includes(query)
+          `${item.title} ${item.note ?? ""} ${item.chapterTitle} ${item.bookTitle}`.normalize("NFKC").toLocaleLowerCase().includes(query)
         )
       : source;
     return [...searched].sort((a, b) => {
@@ -1291,10 +1289,7 @@ export function App() {
   }, [savedFavorites, studyBookFilter, favoritesQuery, favoritesSort]);
   const learningCount = bookSavedTerms.filter((item) => item.status === "learning").length;
   const masteredCount = bookSavedTerms.filter((item) => item.status === "mastered").length;
-  const savedSet = useMemo(
-    () => new Set(bookSavedTerms.map((item) => `${item.bookId}:${normalizeLookup(item.term)}`)),
-    [bookSavedTerms]
-  );
+  const savedForLookup = activeLookup ? findSavedTerm(bookSavedTerms, activeLookup.query, lookupAnchor(activeLookup)) : undefined;
   const allQuestions = useMemo(() => {
     const byId = new Map<string, QuestionItem>();
     for (const question of [
@@ -1399,20 +1394,20 @@ export function App() {
     ?.terms.find(t => t.sourceSentence && t.contextMeaning && t.usageTip &&
       t.sourceSentence === currentFlashTerm.exampleText && normalizeLookup(t.term) === normalizeLookup(currentFlashTerm.term));
   const currentFlashIsReinforcement = Boolean(
-    currentFlashTermId && flashSessionCompletedIds.includes(currentFlashTermId)
+    currentFlashTermId && Object.hasOwn(flashSessionOutcomes, currentFlashTermId)
   );
-  const currentFlashEntry = currentFlashTerm
+  const currentFlashEntry = currentFlashTerm && (currentFlashTerm.bookId === manual?.bookId || currentFlashTerm.sourceType === "question")
     ? normalizeLookup(currentFlashTerm.term).includes(" ")
       ? termIndex.get(normalizeLookup(currentFlashTerm.term))
       : lookupCandidates(currentFlashTerm.term).map((key) => termIndex.get(key)).find(Boolean)
     : undefined;
   const currentFlashDictionaryMeaning = currentFlashTerm
-    ? flashCard?.meaningZh ?? savedTermDictionaryMeaning(currentFlashTerm, currentFlashEntry?.translation)
+    ? flashCard?.meaningZh || currentFlashEntry?.translation || currentFlashTerm.dictionaryMeaning || currentFlashTerm.translation
     : "";
   const currentFlashContext = useMemo(() => {
     if (!currentFlashTerm) return undefined;
-    if (flashCard && !currentFlashTerm.contextCorrectionId) return authoredContext(flashCard);
-    const sourceText = currentFlashTerm.exampleText || currentFlashTerm.sourceText;
+    if (flashCard) return contextWithSavedMeaning(authoredContext(flashCard), currentFlashTerm);
+    const sourceText = currentFlashTerm.aiSourceSentence || currentFlashTerm.exampleText || currentFlashTerm.sourceText;
     const section = currentFlashTerm.sourceType === "manual" && manual?.bookId === currentFlashTerm.bookId
       ? manual.chapters.flatMap((chapter) => chapter.sections).find((item) => item.id === currentFlashTerm.sectionId)
       : undefined;
@@ -1423,14 +1418,15 @@ export function App() {
       manual?.contextGlosses,
       sourceText
     ) || currentFlashTerm.sourceTranslation;
-    return resolveContextExplanation({
+    return contextWithSavedMeaning(resolveContextExplanation({
       query: currentFlashTerm.term,
       dictionaryTranslation: currentFlashDictionaryMeaning,
       partOfSpeech: currentFlashEntry?.partOfSpeech || currentFlashTerm.partOfSpeech,
       sourceText,
       sourceTranslation,
-      contextGloss: currentFlashTerm.blockId ? manual?.contextGlosses?.[currentFlashTerm.blockId] : undefined
-    });
+      personal: currentFlashTerm.bookId.startsWith("personal-"),
+      contextGloss: section && currentFlashTerm.blockId ? manual?.contextGlosses?.[currentFlashTerm.blockId] : undefined
+    }), currentFlashTerm);
   }, [currentFlashDictionaryMeaning, currentFlashEntry, currentFlashTerm, flashCard, manual]);
   const currentFlashExample = useMemo(() => compactStudyExample(
     currentFlashContext?.exampleText || currentFlashTerm?.exampleText || currentFlashTerm?.sourceText || "",
@@ -1438,9 +1434,13 @@ export function App() {
     currentFlashContext?.exampleText === currentFlashTerm?.sourceText ? currentFlashTerm?.sourceStart : undefined,
     104
   ), [currentFlashContext, currentFlashTerm]);
-  const flashDictionaryReady = Boolean(
-    !manualLoading && manual?.bookId === currentBookId && termIndex.size > 0
-  );
+  const contextRecallAnswer = currentFlashContext && !currentFlashContext.needsVerification &&
+    ["accepted-correction", "curated", "high"].includes(currentFlashContext.evidence) ? currentFlashContext.meaning : undefined;
+  const flashAnswerMeaning = (currentFlashTerm && savedAiMeaning(currentFlashTerm)) || contextRecallAnswer || currentFlashDictionaryMeaning;
+  const recallSource = currentFlashTerm ? compactStudyExample(
+    sentenceAtOffset(currentFlashTerm.sourceText, currentFlashTerm.sourceStart, currentFlashTerm.sourceEnd),
+    currentFlashTerm.term, undefined, 210
+  ) : undefined;
   const currentFlashExampleTranslation = useMemo(() => {
     if (!currentFlashTerm) return undefined;
     const contextTranslation = currentFlashContext?.exampleTranslation;
@@ -1470,7 +1470,7 @@ export function App() {
     if (!currentFlashTerm) {
       return [];
     }
-    const answer = currentFlashDictionaryMeaning;
+    const answer = flashAnswerMeaning;
     const answerLabel = compactQuizMeaning(answer);
     const targetFamily = partOfSpeechFamily(currentFlashEntry?.partOfSpeech || currentFlashTerm.partOfSpeech);
     const targetKind = currentFlashTerm.entryKind;
@@ -1516,7 +1516,7 @@ export function App() {
     ];
     const offset = stableTextRank(currentFlashTerm.term, answerLabel) % options.length;
     return [...options.slice(offset), ...options.slice(0, offset)];
-  }, [currentFlashDictionaryMeaning, currentFlashEntry, currentFlashTerm, savedTerms, termIndex]);
+  }, [flashAnswerMeaning, currentFlashEntry, currentFlashTerm, savedTerms, termIndex]);
   const textScaleIndex = textScaleOrder.indexOf(readerPreferences.textScale);
   const pageGroups = useMemo(() => buildPageGroups(lesson?.sections ?? []), [lesson]);
   const keyboardLookupBlockId = useMemo(() => {
@@ -1619,6 +1619,7 @@ export function App() {
           return item;
         }
         // A saved authored sentence must not be reinterpreted using a generic dictionary entry.
+        if (item.exactSelection || savedAiMeaning(item)) return item;
         if (phraseRanges.some(({card}) => card.sourceSentence === item.exampleText &&
           normalizeLookup(card.term) === normalizeLookup(item.term))) return item;
         const target = resolveDictionaryTarget(
@@ -1651,14 +1652,14 @@ export function App() {
           manual.contextGlosses,
           contextSourceText
         )
-          || item.exampleTranslation
-          || item.sourceTranslation;
+          || (item.sourceType === "question" || !item.bookId.startsWith("personal-") ? item.exampleTranslation || item.sourceTranslation : undefined);
         const context = resolveContextExplanation({
           query: resolvedTerm,
           dictionaryTranslation: entry.translation,
           partOfSpeech: entry.partOfSpeech,
           sourceText: contextSourceText,
           sourceTranslation: alignedTranslation,
+          personal: item.bookId.startsWith("personal-"),
           contextGloss: item.blockId ? manual.contextGlosses?.[item.blockId] : undefined
         });
         const shouldReplaceContext = !item.contextCorrectionId;
@@ -1848,6 +1849,7 @@ export function App() {
   useEffect(() => {
     if (!activeLookup) {
       aiRequestRef.current += 1;
+      lookupAbort.current?.abort();
       setAiLookupState({ lookupId: "", status: "idle" });
     }
   }, [activeLookup]);
@@ -1855,6 +1857,7 @@ export function App() {
   useEffect(() => {
     if (!activeAiAssist) {
       aiStudyRequestRef.current += 1;
+      readingAbort.current?.abort();
     }
   }, [activeAiAssist]);
 
@@ -1991,17 +1994,9 @@ export function App() {
   }, [allQuestions, examAnswers, examFinishedResult, examMinutes, examQuestionIds, examStartedAt, questionMode]);
 
   useEffect(() => {
-    setFlashReviewIndex(0);
-    setFlashReviewStage("quiz");
-    setFlashSessionIds([]);
-    setFlashSessionSize(0);
-    setFlashSessionCompletedIds([]);
-    setFlashSessionRequeues({});
-    setFlashSessionOutcomes({});
-    setFlashSessionReviewed(0);
-    setFlashSessionGoal(0);
-    setFlashQuizSelection("");
-  }, [studyBookFilter]);
+    persistReviewSession(flashSession);
+    ratingLock.current = false;
+  }, [flashSession]);
 
   useEffect(() => {
     setFlashAiStatus("idle");
@@ -2012,7 +2007,11 @@ export function App() {
     if (!flashReviewActive) {
       return;
     }
-    const frame = window.requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
+    const frame = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      document.querySelector<HTMLElement>(flashReviewStage === "answer" ? ".flashDictionarySummary" :
+        flashReviewStage === "complete" ? ".flashCompleteState h2" : "[data-review-word]")?.focus({ preventScroll: true });
+    });
     return () => window.cancelAnimationFrame(frame);
   }, [flashReviewActive, flashReviewIndex, flashReviewStage]);
 
@@ -2182,6 +2181,7 @@ export function App() {
   }, []);
 
   nativeBackHandlerRef.current = (canGoBack) => {
+    if (view === "reader" && !window.dispatchEvent(new Event(cancelReaderInk, { cancelable: true }))) return;
     const editorClose = document.querySelector<HTMLButtonElement>('.fv-dialog [aria-label="关闭编辑"]');
     if (editorClose) { editorClose.click(); return; }
     if (view === "chat" && document.activeElement instanceof HTMLTextAreaElement) {
@@ -2207,6 +2207,8 @@ export function App() {
       closeOverlayFromNativeBack();
       return;
     }
+
+    if (view === "reader" && selectedPhrase) { dismissPassage(); return; }
 
     if (isImmersive) {
       setImmersiveMode(false);
@@ -2248,20 +2250,27 @@ export function App() {
     let removed = false;
     let listener: { remove: () => Promise<void> } | undefined;
 
-    const dispatchNativeBack = (canGoBack: boolean) => {
-      const now = Date.now();
-      if (now - lastNativeBackDispatchRef.current < 80) return;
-      lastNativeBackDispatchRef.current = now;
+    // Some WebViews report a single physical press through both bridges.
+    // Consume its matching second event, while allowing a second actual press.
+    let pendingBack: { source: "document" | "plugin"; at: number } | undefined;
+    const dispatchNativeBack = (canGoBack: boolean, source: "document" | "plugin") => {
+      const now = performance.now();
+      if (pendingBack && pendingBack.source !== source && now - pendingBack.at < 350) {
+        pendingBack = undefined;
+        return;
+      }
+      if (pendingBack?.source === source && now - pendingBack.at < 60) return;
+      pendingBack = { source, at: now };
       nativeBackHandlerRef.current(canGoBack);
     };
 
-    const handleDocumentBack = () => dispatchNativeBack(window.history.length > 1);
+    const handleDocumentBack = () => dispatchNativeBack(window.history.length > 1, "document");
     document.addEventListener("backbutton", handleDocumentBack);
 
     void CapacitorApp.toggleBackButtonHandler({ enabled: true }).catch(() => undefined);
 
     CapacitorApp.addListener("backButton", ({ canGoBack }) => {
-      dispatchNativeBack(canGoBack);
+      dispatchNativeBack(canGoBack, "plugin");
     }).then((handle) => {
       if (removed) {
         void handle.remove();
@@ -2358,6 +2367,7 @@ export function App() {
     const pendingScroll = pending;
 
     function restorePendingScroll(finalAttempt = false) {
+      if (pendingLanguageScrollRef.current !== pendingScroll) return;
       const sectionNode = document.querySelector<HTMLElement>(`[data-section-id="${pendingScroll.sectionId}"]`);
       if (!sectionNode) {
         if (finalAttempt) {
@@ -2414,6 +2424,22 @@ export function App() {
       }
     }
 
+    // Font and image layout can settle late. Once a reader touches the text
+    // or starts scrolling, their newly chosen position takes precedence.
+    const gestures = new AbortController();
+    const stopRestoring = () => {
+      if (pendingLanguageScrollRef.current === pendingScroll) pendingLanguageScrollRef.current = null;
+      gestures.abort();
+    };
+    const gestureOptions = { capture: true, passive: true, signal: gestures.signal };
+    document.addEventListener("touchmove", stopRestoring, gestureOptions);
+    document.addEventListener("wheel", stopRestoring, gestureOptions);
+    document.addEventListener("pointerdown", event => {
+      if (event.target instanceof Element && event.target.closest(".readerPanel")) stopRestoring();
+    }, gestureOptions);
+    document.addEventListener("keydown", event => {
+      if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(event.key)) stopRestoring();
+    }, gestureOptions);
     const frame = window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => restorePendingScroll(false));
     });
@@ -2421,6 +2447,7 @@ export function App() {
       window.setTimeout(() => restorePendingScroll(index === values.length - 1), delay)
     );
     return () => {
+      gestures.abort();
       window.cancelAnimationFrame(frame);
       timers.forEach((timer) => window.clearTimeout(timer));
     };
@@ -2443,60 +2470,29 @@ export function App() {
   }
 
   useEffect(() => {
+    if (view !== "reader") { setSelectedPhrase(null); return; }
     function handleSelectionChange() {
+      const root = readerRef.current;
       const selection = window.getSelection();
-      const rawText = selection?.toString() ?? "";
-      const text = rawText.trim();
-      const anchorNode = selection?.anchorNode;
-      if (!text || !anchorNode || !readerRef.current?.contains(anchorNode) || !selection?.rangeCount) {
-        setSelectedPhrase(null);
-        return;
-      }
-      const normalized = normalizeLookup(text);
-      const hasSelection = language === "zh" ? text.length >= 2 : normalized.length >= 2;
-      if (!hasSelection) {
-        setSelectedPhrase(null);
-        return;
-      }
-
-      const range = selection.getRangeAt(0);
-      const rangeNode = range.startContainer;
-      const anchorElement = rangeNode.nodeType === Node.ELEMENT_NODE
-        ? (rangeNode as Element)
-        : rangeNode.parentElement;
-      const sectionNode = anchorElement?.closest<HTMLElement>("[data-section-id]");
-      const sectionId = sectionNode?.dataset.sectionId;
-      const section = lesson?.sections.find((candidate) => candidate.id === sectionId);
-      if (!section) {
-        setSelectedPhrase(null);
-        return;
-      }
-      const blockNode = anchorElement?.closest<HTMLElement>("[data-block-id]");
-      const blockPage = Number(blockNode?.dataset.page);
-      const sameBlock = Boolean(blockNode?.contains(range.endContainer));
-      const sourceText = sameBlock ? blockNode?.textContent ?? text : text;
-      let sourceStart: number | undefined;
-      if (blockNode && sameBlock) {
-        const prefix = document.createRange();
-        prefix.selectNodeContents(blockNode);
-        prefix.setEnd(range.startContainer, range.startOffset);
-        sourceStart = prefix.toString().length + (rawText.length - rawText.trimStart().length);
-      }
-
-      setSelectedPhrase({
-        text,
-        page: Number.isFinite(blockPage) ? blockPage : section.page,
-        sectionId: section.id,
-        blockId: blockNode?.dataset.blockId,
-        sourceText,
-        sourceStart,
-        sourceEnd: sourceStart === undefined ? undefined : sourceStart + text.length,
-        canLookup: language === "en" && normalized.includes(" ") && sameBlock
-      });
+      if (!root || !selection?.rangeCount || selection.isCollapsed) { setSelectedPhrase(null); return; }
+      const quote = capturePassage(root, selection.getRangeAt(0));
+      if (!quote) { setSelectedPhrase(null); return; }
+      const first = quote.segments[0];
+      const section = lesson?.sections.find(candidate => candidate.id === first.sectionId);
+      const block = section?.content[language].find(candidate => candidate.id === first.blockId);
+      if (!section || !block) { setSelectedPhrase(null); return; }
+      const cell = first.cell === undefined ? null : Array.from(root.querySelectorAll<HTMLElement>(
+        `[data-block-id="${CSS.escape(first.blockId)}"] td`))[first.cell];
+      const sourceText = cell?.textContent ?? block.text ?? quote.text;
+      const compact = normalizeLookup(quote.text).split(" ");
+      const canLookup = language === "en" && quote.segments.length === 1 && /[A-Za-z]/.test(quote.text)
+        && compact.length <= 12 && quote.text.length <= 140 && !/[.!?。！？](?:[”"’)]|\s|$)/u.test(quote.text);
+      setSelectedPhrase({ quote, text: quote.text, page: block.page ?? section.page, sectionId: section.id,
+        blockId: block.id, sourceText, sourceStart: first.start, sourceEnd: first.end, canLookup });
     }
     document.addEventListener("selectionchange", handleSelectionChange);
     return () => document.removeEventListener("selectionchange", handleSelectionChange);
-  }, [language, lesson]);
+  }, [view, language, lesson]);
 
   function runSpatialTransition(
     kind: "navigation" | "language",
@@ -2647,6 +2643,22 @@ export function App() {
     const { position: savedPosition, source } = destination;
     const part = savedPosition.partStart === undefined ? null
       : shell.querySelector<HTMLElement>(`[data-reading-part="${savedPosition.partStart}"]`);
+    if (source?.quote) {
+      const ranges = resolvePassageRanges(shell, source.quote.segments);
+      if (ranges.length) {
+        const top = ranges[0].getClientRects()[0]?.top;
+        if (top !== undefined) window.scrollBy({ top: top - window.innerHeight * 0.33, behavior: "instant" });
+        if (typeof Highlight !== "undefined" && CSS.highlights) {
+          const highlight = new Highlight(...ranges);
+          CSS.highlights.set("fly-quote-return", highlight);
+          window.setTimeout(() => {
+            if (CSS.highlights.get("fly-quote-return") === highlight) CSS.highlights.delete("fly-quote-return");
+          }, 3000);
+        }
+        return;
+      }
+      setPassageMessage("原文已变动，收藏中仍保留当时的文字。");
+    }
     if (source) {
       const section = shell.querySelector<HTMLElement>(`[data-section-id="${CSS.escape(source.sectionId)}"]`);
       const block = source.blockId ? section?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(source.blockId)}"]`) : null;
@@ -2740,7 +2752,7 @@ export function App() {
     });
   }
 
-  function openDailyMaterial(material: PersonalMaterial) {
+  function openStoredMaterial(material: PersonalMaterial) {
     if (material.deletedAt) return;
     // Install the exact loaded record before resolving a book; otherwise a cold
     // notification can briefly resolve the fallback textbook instead.
@@ -2828,9 +2840,7 @@ export function App() {
     };
   }
 
-  function recordDailyCompletion(count = 1, sessionGoal?: number) {
-    setDailyStats((stats) => recordDailyReviewCompletion(stats, count, new Date(), sessionGoal));
-  }
+
 
   function questionText(value: LocalizedText | { en: string; zh: string }): string {
     return (questionLanguage === "zh" ? value.zh || value.en : value.en || value.zh) || "";
@@ -2920,6 +2930,8 @@ export function App() {
   }
 
   function showAiAssist(state: ActiveAiAssist) {
+    readingAbort.current?.abort();
+    aiStudyRequestRef.current += 1;
     ensureOverlayHistory();
     setReaderMenuOpen(false);
     setActiveLookup(null);
@@ -2937,12 +2949,15 @@ export function App() {
         : current);
       return;
     }
+    readingAbort.current?.abort();
+    const controller = new AbortController();
+    readingAbort.current = controller;
     const requestId = ++aiStudyRequestRef.current;
     setActiveAiAssist((current) => current?.cacheId === state.cacheId
       ? { ...state, status: "loading", message: undefined }
       : current);
     try {
-      const analysis = await explainReadingWithDeepSeek(state.input);
+      const analysis = await explainReadingWithDeepSeek(state.input, controller.signal);
       if (requestId !== aiStudyRequestRef.current) return;
       persistAiStudyCache({
         id: state.cacheId,
@@ -3000,39 +3015,37 @@ export function App() {
     if (!selectedPhrase || language !== "en" || !lesson) return;
     const section = lesson.sections.find((item) => item.id === selectedPhrase.sectionId);
     const block = section?.content.en.find((item) => item.id === selectedPhrase.blockId);
-    const contextEn = boundedAiText(selectedPhrase.sourceText || readableBlockText(block) || selectedPhrase.text, 2400);
-    const contextZh = boundedAiText(
-      alignedBlockTranslation(
-        section,
-        selectedPhrase.blockId,
-        selectedPhrase.page,
-        manual?.contextGlosses,
-        selectedPhrase.sourceText
-      ) || "",
-      2400
-    );
+    const source = selectedPhrase.sourceText || readableBlockText(block);
+    const selected = selectedPhrase.text;
+    const contextEn = excerptContext(source, selectedPhrase.sourceStart, selectedPhrase.sourceEnd, selected);
+    const supplied = alignedBlockTranslation(section, selectedPhrase.blockId, selectedPhrase.page, manual?.contextGlosses, selected);
+    const contextZh = supplied || "";
+    const revisionId = readingRevisionId(currentBookId, selectedPhrase.blockId || selectedPhrase.sectionId,
+      contextEn, selected, selectedPhrase.sourceStart);
+    const userTranslation = readRevision(revisionId);
     const input: DeepSeekReadingInput = {
-      domain: activeBook?.domainLabel || "Six Sigma",
+      domain: activeBook?.domainLabel || "英语阅读",
       bookTitle: currentBookTitleZh,
       chapterTitle: lesson.title.en,
       page: selectedPhrase.page,
-      selectionEn: boundedAiText(selectedPhrase.text, 1600),
-      contextEn,
-      contextZh
+      selectionEn: selected,
+      contextEn: boundedAiText(contextEn, 2400),
+      contextZh: boundedAiText(contextZh, 1800)
     };
     const cacheId = createAiStudyCacheId(
       "reading",
       `${currentBookId}:${lesson.id}:${selectedPhrase.blockId || selectedPhrase.sectionId}`,
-      JSON.stringify(input)
+      JSON.stringify([input, selectedPhrase.quote.segments.map(part => [part.blockId, part.cell, part.start, part.end])])
     );
     const cached = findAiStudyCache(cacheId, "reading");
     const state: ReadingAiAssist = {
       kind: "reading",
       cacheId,
-      sourceLabel: `第 ${lesson.chapter} 章 · p. ${selectedPhrase.page}`,
+      sourceLabel: personalBook?.title || `第 ${lesson.chapter} 章 · p. ${selectedPhrase.page}`,
+      supplied, userTranslation, revisionId, moreTranslationExists: Boolean(section?.content.zh.length),
       excerpt: input.selectionEn,
       input,
-      status: cached ? "ready" : deepSeekKeyStatus.configured ? "loading" : "needs-key",
+      status: cached ? "ready" : supplied || userTranslation || selected.length > 1600 ? "available" : deepSeekKeyStatus.configured ? "loading" : "needs-key",
       result: cached?.result,
       model: cached?.model,
       usage: cached?.usage,
@@ -3042,7 +3055,7 @@ export function App() {
     showAiAssist(state);
     setSelectedPhrase(null);
     window.getSelection()?.removeAllRanges();
-    if (!cached && deepSeekKeyStatus.configured) {
+    if (state.status === "loading") {
       void requestReadingAiAssist(state);
     }
   }
@@ -3105,8 +3118,33 @@ export function App() {
     ].join("|");
   }
 
-  function openLookup(base: Omit<ActiveLookup, "baseContext">) {
+  function lookupAnchor(lookup: Pick<ActiveLookup, "blockId" | "sourceText" | "sourceStart" | "sourceEnd" | "questionSource">) {
+    return { bookId: currentBookId, blockId: lookup.blockId, questionId: lookup.questionSource?.questionId,
+      sourceText: lookup.sourceText, sourceStart: lookup.sourceStart, sourceEnd: lookup.sourceEnd };
+  }
+
+  function wordRevision(lookup: Pick<ActiveLookup,"blockId"|"sourceStart"|"sourceEnd"|"sourceText"|"query">, bookId = currentBookId) {
+    const sentence = sentenceAtOffset(lookup.sourceText, lookup.sourceStart, lookup.sourceEnd);
+    const sentenceStart = lookup.sourceStart === undefined ? -1 : lookup.sourceText.lastIndexOf(sentence, lookup.sourceStart);
+    return readingRevisionId(bookId, lookup.blockId || "", sentence, normalizeLookup(lookup.query),
+      sentenceStart >= 0 && lookup.sourceStart !== undefined ? lookup.sourceStart - sentenceStart : undefined);
+  }
+
+  function changeWordMeaning(lookup: ActiveLookup | SavedTerm, value: string) {
+    const isSaved = "id" in lookup;
+    const query = isSaved ? lookup.term : lookup.query;
+    const bookId = isSaved ? lookup.bookId : currentBookId;
+    const key = wordRevision({ ...lookup, query }, bookId);
+    if (!writeRevision(key, value)) return false;
+    setSavedTerms(items => items.map(item => item.bookId === bookId && wordRevision({...item, query: item.term}, item.bookId) === key
+      ? { ...item, userMeaning: value || undefined } : item));
+    if (!isSaved) setActiveLookup(current => current && wordRevision(current) === key ? {...current, userMeaning: value || undefined} : current);
+    return true;
+  }
+
+  function openLookup(base: Omit<ActiveLookup, "baseContext">, intent?: "inspect-selection" | "save-selection" | "ai-selection") {
     aiRequestRef.current += 1;
+    lookupAbort.current?.abort();
     const sourceType = base.questionSource ? "question" : "manual";
     const correctionInput = {
       bookId: currentBookId,
@@ -3114,24 +3152,49 @@ export function App() {
       blockId: base.blockId,
       surface: base.query,
       partOfSpeech: base.entry.partOfSpeech,
-      sourceText: base.context.exampleText
+      sourceText: base.context.exampleText,
+      occurrence: sentenceOccurrence(base.query, base.sourceText, base.sourceStart, base.sourceEnd)
     } as const;
-    const accepted = findAcceptedCorrection(contextCorrectionBundle, correctionInput);
+    const term = findSavedTerm(bookSavedTerms, base.query, lookupAnchor(base));
+    let correction = findAcceptedCorrection(contextCorrectionBundle, correctionInput);
+    // Older builds recorded the entire block as the example. Only recover that
+    // correction where the original block identifies one unambiguous occurrence.
+    if (!correction && base.sourceText !== correctionInput.sourceText) {
+      const block = base.sourceText.toLowerCase();
+      const surface = base.query.toLowerCase();
+      const first = block.indexOf(surface);
+      if (surface && first >= 0 && first === block.lastIndexOf(surface)) {
+        correction = findAcceptedCorrection(contextCorrectionBundle, { ...correctionInput, sourceText: base.sourceText });
+      }
+    }
+    const savedMeaning = term && savedAiMeaning(term);
+    const newerSupplement = savedMeaning && term.aiGeneratedAt && correction?.review.acceptedAt &&
+      Date.parse(term.aiGeneratedAt) > Date.parse(correction.review.acceptedAt);
+    const accepted = newerSupplement ? undefined : correction;
     const lookup: ActiveLookup = {
       ...base,
+      userMeaning: readRevision(wordRevision(base)) || term?.userMeaning,
       baseContext: base.context,
-      context: accepted ? contextFromCorrection(base.context, accepted) : base.context
+      context: accepted ? contextFromCorrection(base.context, accepted) : term ? contextWithSavedMeaning(base.context, {...term, userMeaning: undefined}) : base.context
     };
     const lookupId = activeLookupId(lookup);
     setActiveLookup(lookup);
+    if (intent === "save-selection") saveLookupTerm(lookup, accepted);
     if (accepted) {
       setAiLookupState({ lookupId, status: "accepted", correction: accepted });
       return;
     }
+    const pending = findAcceptedCorrection(contextCorrectionBundle, correctionInput, "proposed");
+    if (pending) {
+      setAiLookupState({lookupId, status: "ready", correction: pending});
+      return;
+    }
     const similar = findSimilarCorrection(contextCorrectionBundle, correctionInput);
     setAiLookupState({ lookupId, status: "idle", similar });
-    if (autoAiLookup && base.context.needsVerification && deepSeekKeyStatus.configured) {
-      window.setTimeout(() => void verifyLookupWithAi(lookup, true), 0);
+    if (intent === "ai-selection" && !savedMeaning && !lookup.userMeaning && !lookup.phraseCard) {
+      void verifyLookupWithAi(lookup);
+    } else if (autoAiLookup && lookup.context.needsVerification && !lookup.userMeaning && deepSeekKeyStatus.configured) {
+      void verifyLookupWithAi(lookup, true);
     }
   }
 
@@ -3148,12 +3211,14 @@ export function App() {
         dictionarySensesZh: lookup.entry.translation,
         dictionaryPartOfSpeech: lookup.entry.partOfSpeech || "unknown",
         domain: lookup.questionSource?.domain || activeBook?.domainLabel || "Six Sigma",
-        currentSentenceEn: lookup.baseContext.exampleText,
-        currentSentenceZh: lookup.baseContext.exampleTranslation || lookup.sourceTranslation || "",
-        previousSentenceEn: previous?.source || "",
-        previousSentenceZh: previous?.translation || "",
-        nextSentenceEn: next?.source || "",
-        nextSentenceZh: next?.translation || ""
+        currentSentenceEn: lookup.baseContext.exampleText.length > 1400
+          ? boundedAiText(excerptContext(lookup.sourceText, lookup.sourceStart, lookup.sourceEnd, lookup.query), 1400)
+          : lookup.baseContext.exampleText,
+        currentSentenceZh: boundedAiText(lookup.baseContext.exampleTranslation || "", 900),
+        previousSentenceEn: boundedAiText(previous?.source || "", 400),
+        previousSentenceZh: boundedAiText(previous?.translation || "", 300),
+        nextSentenceEn: boundedAiText(next?.source || "", 400),
+        nextSentenceZh: boundedAiText(next?.translation || "", 300)
       }
     };
   }
@@ -3166,11 +3231,14 @@ export function App() {
       }
       return;
     }
+    lookupAbort.current?.abort();
+    const controller = new AbortController();
+    lookupAbort.current = controller;
     const requestId = ++aiRequestRef.current;
     const currentWindow = deepSeekContextForLookup(lookup);
     setAiLookupState((state) => ({ ...state, lookupId, status: "checking", message: undefined }));
     try {
-      const analysis = await analyzeContextWithDeepSeek(currentWindow.input);
+      const analysis = await analyzeContextWithDeepSeek(currentWindow.input, controller.signal);
       const proposed = await createProposedCorrection({
         bookId: currentBookId,
         contentVersion: manual?.version ?? "0.2.0",
@@ -3180,6 +3248,7 @@ export function App() {
         blockId: lookup.blockId,
         page: lookup.page,
         sentenceIndex: currentWindow.sentenceIndex,
+        occurrence: sentenceOccurrence(lookup.query, lookup.sourceText, lookup.sourceStart, lookup.sourceEnd),
         sourceText: lookup.baseContext.exampleText,
         surface: lookup.query,
         partOfSpeech: lookup.entry.partOfSpeech,
@@ -3203,7 +3272,9 @@ export function App() {
         partOfSpeech: proposed.lexical.partOfSpeech,
         sourceText: proposed.source.sourceText
       }, proposed.id);
-      setContextCorrectionBundle((bundle) => upsertCorrection(bundle, proposed));
+      // Keep an accepted result intact while its replacement is only being compared.
+      setContextCorrectionBundle(bundle => bundle.corrections.some(item => item.id === proposed.id && item.status === "accepted")
+        ? bundle : upsertCorrection(bundle, proposed));
       setAiLookupState({
         lookupId,
         status: "ready",
@@ -3247,11 +3318,9 @@ export function App() {
       : lookup);
     setSavedTerms((items) => items.map((item) => {
       const sameTerm = normalizeLookup(item.term) === normalizeLookup(activeLookup.query);
-      const sameSource = item.exampleText
-        ? item.exampleText === activeLookup.baseContext.exampleText
-        : item.blockId === activeLookup.blockId;
-      return item.bookId === currentBookId && sameTerm && sameSource ? {
+      return sameTerm && matchesSavedContext(item, lookupAnchor(activeLookup)) ? {
         ...item,
+        aiSourceSentence: activeLookup.baseContext.exampleText,
         contextMeaning: accepted.after.contextMeaningZh,
         contextExplanation: accepted.after.explanationZh,
         sourceTranslation: accepted.after.sentenceTranslationZh,
@@ -3271,7 +3340,8 @@ export function App() {
     if (!aiLookupState.correction) {
       return;
     }
-    setContextCorrectionBundle((bundle) => setCorrectionStatus(bundle, aiLookupState.correction?.id ?? "", "rejected"));
+    setContextCorrectionBundle(bundle => bundle.corrections.some(item => item.id === aiLookupState.correction?.id && item.status === "accepted")
+      ? bundle : setCorrectionStatus(bundle, aiLookupState.correction?.id ?? "", "rejected"));
     setAiLookupState({ lookupId: aiLookupState.lookupId, status: "idle", message: "已保留原释义。" });
   }
 
@@ -3280,6 +3350,12 @@ export function App() {
       return;
     }
     setContextCorrectionBundle((bundle) => setCorrectionStatus(bundle, aiLookupState.correction?.id ?? "", "revoked"));
+    setSavedTerms(items => items.map(item => item.contextCorrectionId === aiLookupState.correction?.id && item.bookId === currentBookId ? {
+      ...item, contextCorrectionId: undefined, aiContextMeaning: undefined, aiExplanation: undefined,
+      aiSourceSentence: undefined, aiTranslation: undefined, aiGeneratedAt: undefined, aiModel: undefined,
+      contextMeaning: activeLookup.baseContext.meaning, contextExplanation: activeLookup.baseContext.explanation,
+      sourceTranslation: activeLookup.sourceTranslation, exampleTranslation: activeLookup.baseContext.exampleTranslation
+    } : item));
     setActiveLookup({ ...activeLookup, context: activeLookup.baseContext });
     setAiLookupState({ lookupId: aiLookupState.lookupId, status: "idle", message: "已撤销本处修订。" });
   }
@@ -3307,6 +3383,7 @@ export function App() {
     setSheetHeightVh(52);
     const context = resolveContextExplanation({
       query,
+      personal: Boolean(personalBook),
       dictionaryTranslation: entry.translation,
       partOfSpeech: entry.partOfSpeech,
       sourceText,
@@ -3510,6 +3587,7 @@ export function App() {
       "six-sigma-study:favorites:v1",
       "six-sigma-study:reader-position:v1",
       "six-sigma-study:daily-streak:v1",
+      reviewSessionKey,
       "six-sigma-study:question-bank:v1",
       "six-sigma-study:question-progress:v1",
       "six-sigma-study:exam-results:v1",
@@ -3525,7 +3603,7 @@ export function App() {
     }
     try {
       const correctionKeys = Array.from({ length: window.localStorage.length }, (_, index) => window.localStorage.key(index))
-        .filter((key): key is string => Boolean(key?.startsWith("six-sigma-study:context-corrections:v1:")));
+        .filter((key): key is string => Boolean(key?.startsWith("six-sigma-study:context-corrections:v1:") || key?.startsWith("six-sigma-study:reader-revision:v1:")));
       correctionKeys.forEach((key) => window.localStorage.removeItem(key));
     } catch {
       clearContextCorrectionBundle(currentBookId);
@@ -3549,8 +3627,7 @@ export function App() {
     setExamFinishedResult(null);
     examSubmissionRef.current = false;
     setFlashReviewActive(false);
-    setFlashSessionIds([]);
-    setFlashSessionGoal(0);
+    setFlashSession(newReviewSession());
     setDailyStats(normalizeDailyStats(undefined));
     setActiveAiAssist(null);
     clearAiStudyCache();
@@ -3611,11 +3688,16 @@ export function App() {
     const lookupState = aiLookupState.lookupId === activeLookupId(activeLookup)
       ? aiLookupState
       : { lookupId: activeLookupId(activeLookup), status: "idle" as const };
+    const known = activeLookup.context.confidence !== "unavailable";
+    const source = activeLookup.userMeaning ? "我的修订" : activeLookup.context.evidence === "accepted-correction" ? "AI 生成 · 已保存"
+      : activeLookup.phraseCard || ["high", "medium"].includes(activeLookup.context.evidence) ? "自带词汇注释"
+      : known ? "离线语境释义" : "词典参考";
+    const lead = activeLookup.userMeaning || (known ? activeLookup.context.meaning : activeLookup.entry.translation === "待完善" ? "这处表达还没有释义" : activeLookup.entry.translation);
     const style = { "--sheet-height": `${sheetHeightVh}vh` } as CSSProperties;
     return (
       <section
         ref={overlayPanelRef}
-        className="bottomSheet draggableSheet"
+        className="bottomSheet draggableSheet lookup-paper"
         style={style}
         role="dialog"
         aria-modal="true"
@@ -3627,18 +3709,18 @@ export function App() {
           <div className="sheetHeader">
             <div>
               <p className="eyebrow">
-                {activeLookup.questionSource ? `Question · ${activeLookup.questionSource.domain}` : `Page ${activeLookup.page}`}
+                {activeLookup.entryKind === "phrase" ? "短语" : "单词"}{activeLookup.questionSource ? ` · ${activeLookup.questionSource.domain}` : !personalBook ? ` · 第 ${activeLookup.page} 页` : ""}
               </p>
               <h2>{activeLookup.query}</h2>
             </div>
             <div className="sheetHeaderActions">
               <button
                 className="saveButton compact"
-                aria-label={savedSet.has(`${currentBookId}:${normalizeLookup(activeLookup.query)}`) ? "已加入词本" : "加入词本"}
-                title={savedSet.has(`${currentBookId}:${normalizeLookup(activeLookup.query)}`) ? "已加入词本" : "加入词本"}
-                onClick={saveActiveTerm}
+                aria-label={savedForLookup ? "已加入词本" : "加入词本"}
+                title={savedForLookup ? "已加入词本" : "加入词本"}
+                onClick={() => saveLookupTerm(activeLookup, lookupState.status === "accepted" ? lookupState.correction : undefined)}
               >
-                {savedSet.has(`${currentBookId}:${normalizeLookup(activeLookup.query)}`)
+                {savedForLookup
                   ? <BookmarkCheck size={20} />
                   : <BookmarkPlus size={20} />}
               </button>
@@ -3650,7 +3732,7 @@ export function App() {
           <section className="dictionaryCard" aria-label="词典释义">
           <div className="dictionaryTitleRow">
             <div>
-              <span>词典释义</span>
+              <span>{source}</span>
               <div className="dictionaryMetaLine">
                 {activeLookup.entry.phonetic && <strong className="phonetic">/{activeLookup.entry.phonetic}/</strong>}
                 {activeLookup.entry.partOfSpeech && <span className="partOfSpeech">{activeLookup.entry.partOfSpeech}</span>}
@@ -3665,12 +3747,17 @@ export function App() {
               <Volume2 size={20} />
             </button>
           </div>
-          <p className="dictionaryTranslation">{activeLookup.entry.translation}</p>
-          {(activeLookup.entry.wordRoot || activeLookup.entry.wordForms?.length) && (
-            <dl className="wordStructure">
+          <p className="dictionaryTranslation">{lead}</p>
+          {!known && !activeLookup.userMeaning && <p className="lookup-source-note">这句话还没有对应的词义注释，可按需查询 AI。</p>}
+          <MeaningEditor key={activeLookupId(activeLookup)} value={activeLookup.userMeaning || ""} suggestion={known ? activeLookup.context.meaning : ""}
+            label="修订本句词义" onSave={value => changeWordMeaning(activeLookup, value)}/>
+          {known && activeLookup.entry.translation !== "待完善" && activeLookup.entry.translation !== lead &&
+            <details className="lexical-structure"><summary>其他词典释义</summary><p>{activeLookup.entry.translation}</p></details>}
+          {(activeLookup.entry.wordRoot && normalizeLookup(activeLookup.entry.wordRoot) !== normalizeLookup(activeLookup.query) || Boolean(activeLookup.entry.wordForms?.length)) && (
+            <details className="lexical-structure"><summary>词形与词根</summary><dl className="wordStructure">
               {activeLookup.entry.wordRoot && <><dt>原形 / 词根</dt><dd>{activeLookup.entry.wordRoot}</dd></>}
               {activeLookup.entry.wordForms?.length ? <><dt>常见词形</dt><dd>{activeLookup.entry.wordForms.join("；")}</dd></> : null}
-            </dl>
+            </dl></details>
           )}
           {activeLookup.entry.englishDefinition && (
             <details className="englishDefinition">
@@ -3683,19 +3770,20 @@ export function App() {
         {activeLookup.phraseCard ? <>
           <section className="fv-phrase-context">
             <h3>在这句话里</h3>
-            <p>{activeLookup.context.meaning}</p>
+            <p>{activeLookup.userMeaning || activeLookup.context.meaning}</p>
             <blockquote lang="en">{activeLookup.phraseCard.sourceSentence}</blockquote>
           </section>
           <PhraseUsage card={activeLookup.phraseCard} onSpeak={speakTerm} />
         </> : <section className="contextMeaningCard">
           <span>本句中的意思</span>
-          <strong>{activeLookup.context.meaning}</strong>
+          <strong>{activeLookup.userMeaning || activeLookup.context.meaning}</strong>
           <p>{activeLookup.context.explanation}</p>
         </section>}
         {lookupState.status === "accepted" && lookupState.correction && (
           <section className="aiCorrectionCard accepted" aria-label="已采用的语境修订">
             <div className="aiCorrectionHeading">
               <span><ShieldCheck size={17} /> 已确认修订</span>
+              <button onClick={() => void verifyLookupWithAi(activeLookup)}>重新生成</button>
               <button onClick={revokeAcceptedCorrection}><RotateCcw size={16} />撤销</button>
             </div>
             <strong>{lookupState.correction.lexical.phrase}</strong>
@@ -3705,7 +3793,8 @@ export function App() {
         {lookupState.status === "checking" && (
           <section className="aiCorrectionCard checking" role="status">
             <div className="aiCorrectionHeading"><span><Sparkles size={17} /> DeepSeek 正在核验语境</span></div>
-            <p>只分析当前句及前后各一句，原有离线释义保持可用。</p>
+            <p>只分析当前句及必要的相邻句。</p>
+            <button onClick={() => { aiRequestRef.current++; lookupAbort.current?.abort(); setAiLookupState({ lookupId: lookupState.lookupId, status: "idle", message: "本次查询已取消" }); }}>取消查询</button>
           </section>
         )}
         {lookupState.status === "ready" && lookupState.correction && (
@@ -3732,6 +3821,7 @@ export function App() {
               </div>
             )}
             <div className="aiCorrectionActions">
+              <button onClick={() => void verifyLookupWithAi(activeLookup)}>重新生成</button>
               <button className="primary" onClick={() => acceptAiCorrection(false)}>采用本次修订</button>
               <button onClick={rejectAiCorrection}>保留原释义</button>
             </div>
@@ -3743,7 +3833,8 @@ export function App() {
         {lookupState.status === "error" && (
           <section className="aiCorrectionCard error" role="alert">
             <p>{lookupState.message}</p>
-            <button onClick={() => void verifyLookupWithAi(activeLookup)}>重试核验</button>
+            {deepSeekKeyStatus.configured ? <button onClick={() => void verifyLookupWithAi(activeLookup)}>重试核验</button>
+              : <button onClick={() => { closeOverlayForJump(); navigateTo("settings"); }}>前往“我的”配置</button>}
           </section>
         )}
         {lookupState.status === "idle" && (
@@ -3761,7 +3852,7 @@ export function App() {
           <strong>{activeLookup.questionSource ? "题目例句" : "教材例句"}</strong>
           <p lang="en">{activeLookup.context.exampleText}</p>
           <p className={activeLookup.context.exampleTranslation ? "" : "translationUnavailable"}>
-            {activeLookup.context.exampleTranslation || "该私有题源暂未附经审核的中文译文。"}
+            {activeLookup.context.exampleTranslation || "这句原文暂无对应译文。"}
           </p>
         </div>}
           {activeLookup.questionSource ? (
@@ -3802,7 +3893,7 @@ export function App() {
           <div className="sheetHeader">
             <div>
               <p className="eyebrow">{activeAiAssist.sourceLabel}</p>
-              <h2>{title}</h2>
+              <h2>{activeAiAssist.kind === "reading" ? "选段翻译" : title}</h2>
             </div>
             <button className="closeButton" onClick={closeOverlayFromControl}>关闭</button>
           </div>
@@ -3811,6 +3902,20 @@ export function App() {
           {activeAiAssist.kind === "reading" && (
             <blockquote className="aiSourceExcerpt" lang="en">{activeAiAssist.excerpt}</blockquote>
           )}
+          {activeAiAssist.kind === "reading" && <section className="supplied-translation" aria-label="选段译文">
+            {activeAiAssist.userTranslation && <div><span>我的修订</span><p>{activeAiAssist.userTranslation}</p></div>}
+            {activeAiAssist.supplied && <div><span>自带译文</span><p>{activeAiAssist.supplied}</p></div>}
+            {!activeAiAssist.supplied && activeAiAssist.moreTranslationExists && <p className="lookup-source-note">材料附有中文内容，当前选段没有可确认的对应译文。</p>}
+            <MeaningEditor key={activeAiAssist.revisionId} label="修订选段译文" value={activeAiAssist.userTranslation || ""}
+              suggestion={activeAiAssist.supplied || activeAiAssist.result?.translationZh} onSave={value => {
+                if (!writeRevision(activeAiAssist.revisionId, value)) return false;
+                setActiveAiAssist(current => current?.kind === "reading" && current.revisionId === activeAiAssist.revisionId ? {...current, userTranslation: value} : current);
+                return true;
+              }}/>
+            {activeAiAssist.status === "available" && (activeAiAssist.excerpt.length > 1600
+              ? <p>这次选文超过 1,600 个字符。可分段选择后查询 AI。</p>
+              : <button onClick={retryAiAssist}>{activeAiAssist.supplied || activeAiAssist.userTranslation ? "对比 AI 译文" : "获取 AI 翻译"}</button>)}
+          </section>}
           <p className="aiPrivacyNote">
             <ShieldCheck size={16} /> 仅在你主动请求时发送当前选文或当前题目；结果只缓存在本机。
           </p>
@@ -3818,7 +3923,10 @@ export function App() {
             <section className="aiAssistStatus" role="status">
               <Sparkles size={22} />
               <strong>{activeAiAssist.kind === "reading" ? "正在梳理语境与术语" : "正在整理考点与选项"}</strong>
-              <span>原文和题库内容保持不变。</span>
+              {activeAiAssist.kind === "reading" && <button onClick={() => {
+                aiStudyRequestRef.current++; readingAbort.current?.abort();
+                setActiveAiAssist({...activeAiAssist, status: activeAiAssist.result ? "ready" : "available"});
+              }}>取消查询</button>}
             </section>
           )}
           {activeAiAssist.status === "needs-key" && (
@@ -3839,10 +3947,10 @@ export function App() {
               <button onClick={retryAiAssist}>重试</button>
             </section>
           )}
-          {activeAiAssist.status === "ready" && activeAiAssist.kind === "reading" && activeAiAssist.result && (
+          {activeAiAssist.kind === "reading" && activeAiAssist.result && (
             <div className="aiAssistResult">
               <section className="aiAnswerLead">
-                <span>语境翻译</span>
+                <span>AI 生成 · 语境翻译</span>
                 <strong>{activeAiAssist.result.translationZh}</strong>
                 <p>{activeAiAssist.result.explanationZh}</p>
               </section>
@@ -4007,13 +4115,13 @@ export function App() {
         <button type="button" onClick={() => setBrowserNotice("")} aria-label="关闭材料通知">×</button>
       </div>}
       {updateAvailable && <button className="fv-status" onClick={openUpdateCenter}>新版本 {updateAvailable} 已就绪，点击查看更新 →</button>}
-      <DailyLearning materials={personalMaterials} request={dailyRequest} onRequestHandled={requestId => setDailyRequest(current => current?.requestId === requestId ? null : current)} onOpen={openDailyMaterial} onSettings={() => navigateTo("settings")}>
+      <DailyLearning materials={personalMaterials} request={dailyRequest} onRequestHandled={requestId => setDailyRequest(current => current?.requestId === requestId ? null : current)} onOpen={openStoredMaterial} onSettings={() => navigateTo("settings")}>
       <StudyHome due={allDueTerms.length} completed={dailyStats.completed} goal={dailyStats.goal} bookTitle={recentBook?.title.zh ?? defaultBookTitle} pageLabel={lastPage} hasPosition={hasPosition} onContinue={() => openBook(recentBook?.bookId ?? defaultBookId)} onNavigate={navigateTo}/>
       </DailyLearning>
     </>, {hideHeader:true});
   }
   if (view === "library") {
-    return studyShell("材料库", "", <PersonalLibraryView materials={personalMaterials} positions={readerPositions} onCollect={()=>navigateTo('chat')} onOpen={openBook} onChanged={refreshPersonal} onTerms={addMaterialTerms} browseState={libraryBrowseState} onBrowseStateChange={setLibraryBrowseState}>
+    return studyShell("材料库", "", <PersonalLibraryView onReadSaved={openStoredMaterial} materials={personalMaterials} positions={readerPositions} onCollect={()=>navigateTo('chat')} onOpen={openBook} onChanged={refreshPersonal} onTerms={addMaterialTerms} browseState={libraryBrowseState} onBrowseStateChange={setLibraryBrowseState}>
       <section className="fv-book-section" aria-label="教材书目">
         {(catalog ?? fallbackCatalog).books.map(book => <article className="fv-bound-book" key={book.bookId}>
           <button className="fv-book-row" data-open-book={book.bookId} onClick={() => openBook(book.bookId)}>
@@ -4042,8 +4150,8 @@ export function App() {
         <section className="flashReviewPanel" aria-label="单词复习">
           {flashReviewStage === "complete" ? (
             <section className="flashCompleteState">
-              <p className="eyebrow">Session complete</p>
-              <h2>本轮完成</h2>
+
+              <h2 tabIndex={-1}>本轮完成</h2>
               <strong>{flashSessionSize} 个词</strong>
               <div className="flashSessionResultGrid" aria-label="本轮记忆结果">
                 <span><strong>{Object.values(flashSessionOutcomes).filter((item) => item === "remembered").length}</strong>记得</span>
@@ -4061,8 +4169,8 @@ export function App() {
           ) : (
             <>
               <div className="studySessionBar">
-                <button className="closeButton" onClick={() => setFlashReviewActive(false)}>退出</button>
-                <div className="sessionProgressTrack" aria-label="复习进度">
+                <button className="closeButton" onClick={() => setFlashReviewActive(false)}>暂停</button>
+                <div className="sessionProgressTrack" role="progressbar" aria-label="复习进度" aria-valuemin={0} aria-valuenow={flashSessionReviewed} aria-valuemax={flashSessionSize}>
                   <span style={{ width: `${Math.round((flashSessionReviewed / Math.max(1, flashSessionSize)) * 100)}%` }} />
                 </div>
                 <strong>{currentFlashIsReinforcement ? "巩固" : `${Math.min(flashSessionReviewed + 1, flashSessionSize)}/${flashSessionSize}`}</strong>
@@ -4073,12 +4181,12 @@ export function App() {
                     {currentFlashTerm.sourceType === "question" ? "题目来源词语" : currentFlashTerm.bookTitle}
                     {currentFlashIsReinforcement && <span className="reinforcementBadge">巩固轮</span>}
                   </p>
-                  <h2>{currentFlashTerm.term}</h2>
+                  <h2 lang="en" tabIndex={-1} data-review-word>{currentFlashTerm.term}</h2>
                   <div className="flashTermMeta">
                     {(currentFlashEntry?.phonetic || currentFlashTerm.phonetic) && (
                       <span className="phonetic">/{currentFlashEntry?.phonetic || currentFlashTerm.phonetic}/</span>
                     )}
-                    {(currentFlashEntry?.partOfSpeech || currentFlashTerm.partOfSpeech) && (
+                    {(currentFlashEntry?.partOfSpeech || currentFlashTerm.partOfSpeech) && (currentFlashEntry?.partOfSpeech || currentFlashTerm.partOfSpeech) !== "词" && (
                       <span>{currentFlashEntry?.partOfSpeech || currentFlashTerm.partOfSpeech}</span>
                     )}
                     {currentFlashTerm.entryKind === "phrase" && <span className="phraseBadge">短语</span>}
@@ -4094,34 +4202,33 @@ export function App() {
                   {pronunciationMessage && <p className="pronunciationMessage" role="status">{pronunciationMessage}</p>}
                   {flashReviewStage === "quiz" && (
                     <div className="flashQuiz">
-                      <p>{currentFlashIsReinforcement ? "再认一次" : "选择词义"}</p>
-                      {flashQuizOptions.map((option) => (
+                      <p>{flashSession.showOptions ? "选择词义" : contextRecallAnswer ? "回想它在这句话里的意思" : "回想这个表达的常用词义"}</p>
+                      {!flashSession.showOptions && recallSource?.text && !/[\u3400-\u9fff]/.test(recallSource.text) &&
+                        <blockquote className="flashRecallContext" lang="en">{renderStudyExample(recallSource)}</blockquote>}
+                      {flashSession.showOptions && flashQuizOptions.map((option) => (
                         <button
                           key={option.value}
                           onClick={() => {
-                            setFlashQuizSelection(option.value);
-                            setFlashReviewStage("answer");
+                            setFlashSession(s => ({ ...s, selection: option.value, stage: "answer" }));
                           }}
                         >
                           {option.label}
                         </button>
                       ))}
-                      <button className="flashUnknownAction" onClick={() => {
-                        setFlashQuizSelection("__unknown__");
-                        setFlashReviewStage("answer");
-                      }}>看答案</button>
+                      <button className="flashUnknownAction" onClick={() => setFlashSession(s => ({ ...s, selection: "", stage: "answer" }))}>揭示答案</button>
+                      {!flashSession.showOptions && <button className="flashOptionHint" onClick={() => setFlashSession(s => ({ ...s, showOptions: true }))}>用选项提示</button>}
                     </div>
                   )}
                   {flashReviewStage === "answer" && (
                     <div className="flashAnswer">
                       <div className={`flashAnswerStatus ${
-                        flashQuizSelection === currentFlashDictionaryMeaning ? "correct" : "wrong"
+                        flashQuizSelection === flashAnswerMeaning ? "correct" : "wrong"
                       }`} role="status">
-                        {flashQuizSelection === currentFlashDictionaryMeaning ? <Check size={15} /> : <Eye size={15} />}
-                        <span>{flashQuizSelection === currentFlashDictionaryMeaning ? "答对" : "正确答案"}</span>
+                        {flashQuizSelection === flashAnswerMeaning ? <Check size={15} /> : <Eye size={15} />}
+                        <span>{flashQuizSelection ? (flashQuizSelection === flashAnswerMeaning ? "选对了" : "核对词义") : currentFlashTerm.userMeaning ? "我的修订" : contextRecallAnswer ? "这句话里的意思" : "常用词义"}</span>
                       </div>
-                      <section className="flashDictionarySummary">
-                        <p className="dictionaryTranslation">{currentFlashDictionaryMeaning}</p>
+                      <section className="flashDictionarySummary" tabIndex={-1} aria-label="答案">
+                        <p className="dictionaryTranslation">{flashAnswerMeaning}</p>
                       </section>
                       <div className="flashExample">
                         <strong>例句</strong>
@@ -4133,6 +4240,8 @@ export function App() {
                       <details className="flashMoreDetails">
                         <summary>更多</summary>
                         <div className="flashMoreDetailsBody">
+                        {contextRecallAnswer && currentFlashDictionaryMeaning !== contextRecallAnswer &&
+                          <small className="flashGlossFallback">词典义 · {currentFlashDictionaryMeaning}</small>}
                           {flashCard && <PhraseUsage card={flashCard} onSpeak={speakTerm} />}
                           {(currentFlashEntry?.wordRoot || currentFlashTerm.wordRoot || currentFlashEntry?.wordForms?.length || currentFlashTerm.wordForms?.length) && (
                             <section className="flashLexicalDetails">
@@ -4178,24 +4287,28 @@ export function App() {
                           </div>
                         </div>
                       </details>
+                      <button className="flashReturnSource" onClick={() => openReviewedSource(currentFlashTerm)}>
+                        {currentFlashTerm.sourceType === "question" ? "回到题目" : "回到原文"} <ArrowRight size={15} aria-hidden="true" />
+                      </button>
                     </div>
                   )}
                 </article>
               </div>
               {flashReviewStage === "answer" && (
                 <div className="flashRatingDock">
-                  {currentFlashIsReinforcement ? (
-                    <div className="flashRatingActions reinforcement" aria-label="巩固结果">
-                      <button onClick={() => reviewSavedTerm(currentFlashTerm.id, "again")}><strong>忘记</strong></button>
-                      <button className="primaryAction" onClick={() => reviewSavedTerm(currentFlashTerm.id, "remembered")}><strong>记得</strong></button>
-                    </div>
-                  ) : (
-                    <div className="flashRatingActions" aria-label="本次记忆程度">
-                      <button onClick={() => reviewSavedTerm(currentFlashTerm.id, "again")}><strong>忘记</strong><small>{flashReviewPreviews?.again.intervalLabel}</small></button>
-                      <button onClick={() => reviewSavedTerm(currentFlashTerm.id, "fuzzy")}><strong>模糊</strong><small>{flashReviewPreviews?.fuzzy.intervalLabel}</small></button>
-                      <button className="primaryAction" onClick={() => reviewSavedTerm(currentFlashTerm.id, "remembered")}><strong>记得</strong><small>{flashReviewPreviews?.remembered.intervalLabel}</small></button>
-                    </div>
-                  )}
+                  <div className={`flashRatingActions${currentFlashIsReinforcement ? " reinforcement" : ""}`} aria-label={currentFlashIsReinforcement ? "巩固结果" : "本次记忆程度"}>
+                    {(["again", "fuzzy", "remembered"] as const).filter(outcome => !currentFlashIsReinforcement || outcome !== "fuzzy").map(outcome => (
+                      <button key={outcome} aria-pressed={flashSession.pendingRating === outcome}
+                        onClick={() => setFlashSession(s => ({ ...s, pendingRating: s.pendingRating === outcome ? undefined : outcome }))}>
+                        <strong>{{ again: "忘记", fuzzy: "模糊", remembered: "记得" }[outcome]}</strong>
+                        {flashReviewPreviews && <small>{flashReviewPreviews[outcome].intervalLabel}</small>}
+                      </button>
+                    ))}
+                  </div>
+                  {flashSession.pendingRating && <button className="primaryAction flashConfirmRating"
+                    onClick={() => reviewSavedTerm(currentFlashTerm.id, flashSession.pendingRating!)}>
+                    确认评分并继续
+                  </button>}
                 </div>
               )}
             </>
@@ -4218,8 +4331,10 @@ export function App() {
             <section className="vocabPlanHero" aria-label="今日学习状态">
               <div>
 
-                <h2>{plannedFlashCount} 个待复习</h2>
-                <p>{dailyStats.checkedInToday ? "今日已完成" : `连续学习 ${dailyStats.streak} 天`}</p>
+                <h2><strong>{flashReviewTerms.length}</strong> 个待复习</h2>
+                <p>{hasPausedReview ? `上次已完成 ${flashSessionReviewed} / ${flashSessionSize} 个`
+                  : flashReviewTerms.length > plannedFlashCount ? `本轮先学 ${plannedFlashCount} 个，其余保留到下次`
+                  : dailyStats.checkedInToday ? "今日计划已完成" : `连续学习 ${dailyStats.streak} 天`}</p>
                 <label className="dailyGoalControl">
                   <span>每日</span>
                   <select
@@ -4227,28 +4342,22 @@ export function App() {
                     value={dailyStats.baseGoal}
                     onChange={(event) => setDailyStats((stats) => updateDailyBaseGoal(stats, Number(event.target.value)))}
                   >
-                    {[10, 20, 30, 40].map((goal) => <option key={goal} value={goal}>{goal}</option>)}
+                    {[5, 10, 20, 30, 40].map((goal) => <option key={goal} value={goal}>{goal}</option>)}
                   </select>
                   <span>词</span>
                 </label>
               </div>
-              <div className="planProgressRing" style={{ "--progress": `${Math.min(100, Math.round((dailyStats.completed / Math.max(1, plannedDailyGoal)) * 100))}%` } as CSSProperties}>
-                <strong>{dailyStats.completed}/{plannedDailyGoal}</strong>
+              <div className="planProgressRing" role="progressbar" aria-label="今日已复习" aria-valuemin={0} aria-valuenow={Math.min(dailyStats.completed, plannedDailyGoal)} aria-valuemax={plannedDailyGoal} style={{ "--progress": `${Math.min(100, Math.round((dailyStats.completed / Math.max(1, plannedDailyGoal)) * 100))}%` } as CSSProperties}>
+                <span className="plan-progress-label">今日已复习</span><strong>{dailyStats.completed}<small> / {plannedDailyGoal}</small></strong>
               </div>
             </section>
             <button
               className="primaryAction vocabStartButton"
               onClick={startFlashReview}
-              disabled={plannedFlashCount === 0 || !flashDictionaryReady}
-              aria-busy={!flashDictionaryReady && plannedFlashCount > 0}
+              disabled={!hasPausedReview && plannedFlashCount === 0}
             >
-              {plannedFlashCount === 0
-                ? "暂无到期复习"
-                : !flashDictionaryReady
-                  ? "正在准备词典"
-                  : dailyStats.checkedInToday
-                    ? "继续巩固"
-                    : "开始今日学习"}
+              {hasPausedReview ? "继续上次复习" : plannedFlashCount === 0 ? "暂无到期复习"
+                : dailyStats.checkedInToday ? "继续巩固" : "开始今日学习"}
             </button>
             <section className="vocabSourceSummary" aria-label="词库分类">
               <button type="button" onClick={() => openVocabCollection("manual")} aria-label={`查看 ${studyScopeTerms.filter((item) => item.sourceType === "manual").length} 个教材词语`}>
@@ -4261,9 +4370,9 @@ export function App() {
                 <span className="vocabSummaryCopy"><strong>{studyScopeTerms.filter((item) => item.sourceType === "question").length}</strong><span>题目词语</span></span>
                 <ArrowRight size={16} strokeWidth={1.8} aria-hidden="true" />
               </button>
-              <button type="button" onClick={() => openVocabCollection("mastered")} aria-label={`查看 ${studyScopeTerms.filter((item) => item.status === "mastered").length} 个已掌握词语`}>
+              <button type="button" onClick={() => openVocabCollection("mastered")} aria-label={`查看 ${studyScopeTerms.filter((item) => item.status === "mastered").length} 个较稳定词语`}>
                 <BookmarkCheck size={18} strokeWidth={1.8} aria-hidden="true" />
-                <span className="vocabSummaryCopy"><strong>{studyScopeTerms.filter((item) => item.status === "mastered").length}</strong><span>已掌握</span></span>
+                <span className="vocabSummaryCopy"><strong>{studyScopeTerms.filter((item) => item.status === "mastered").length}</strong><span>较稳定</span></span>
                 <ArrowRight size={16} strokeWidth={1.8} aria-hidden="true" />
               </button>
             </section>
@@ -4287,7 +4396,7 @@ export function App() {
             <section className="vocabCollectionHeader" aria-live="polite">
               <div>
                 <p className="eyebrow">分类词库</p>
-                <h2>{vocabCollectionFilter === "manual" ? "教材词语" : vocabCollectionFilter === "question" ? "题目词语" : vocabCollectionFilter === "mastered" ? "已掌握" : "全部词语"}</h2>
+                <h2>{vocabCollectionFilter === "manual" ? "教材词语" : vocabCollectionFilter === "question" ? "题目词语" : vocabCollectionFilter === "mastered" ? "较稳定" : "全部词语"}</h2>
               </div>
               <strong>{filteredStudyTerms.length}</strong>
             </section>
@@ -4296,7 +4405,7 @@ export function App() {
                 ["all", "全部", studyScopeTerms.length],
                 ["manual", "教材", studyScopeTerms.filter((item) => item.sourceType === "manual").length],
                 ["question", "题目", studyScopeTerms.filter((item) => item.sourceType === "question").length],
-                ["mastered", "已掌握", studyScopeTerms.filter((item) => item.status === "mastered").length]
+                ["mastered", "较稳定", studyScopeTerms.filter((item) => item.status === "mastered").length]
               ] as const).map(([filter, label, count]) => (
                 <button
                   type="button"
@@ -4350,8 +4459,10 @@ export function App() {
                     </button>
                     {expanded && (
                       <div className="vocabLibraryDetails">
-                        <h3>语境与来源</h3>
-                        <p>{item.contextExplanation}</p>
+                        <h3>{item.userMeaning ? "我的修订" : "语境与来源"}</h3>
+                        {item.userMeaning && <p>{item.userMeaning}</p>}
+                        <MeaningEditor key={item.id} label="修订本句词义" value={item.userMeaning || ""} suggestion={savedTermDictionaryMeaning(item)} onSave={value => changeWordMeaning(item, value)}/>
+                        <p>{item.aiExplanation || item.contextExplanation}</p>
                         <blockquote lang="en">
                           {renderStudyExample(compactStudyExample(item.exampleText || item.sourceText, item.term))}
                         </blockquote>
@@ -4367,7 +4478,7 @@ export function App() {
                           </div>
                         )}
                         <div className="studyItemActions">
-                          <button onClick={() => item.sourceType === "question" ? openQuestionAnchor(item.sourceQuestionId) : openSourceAnchor({ ...item, language: "en" })}>
+                          <button onClick={() => openReviewedSource(item)}>
                             {item.sourceType === "question" ? "回到题目" : "回到原文"}
                           </button>
                         </div>
@@ -4826,41 +4937,40 @@ export function App() {
   if (view === "favorites") {
     return studyShell(
       "收藏",
-      "保存重点页、段落和图表，复习时直接回到原文。",
+      "",
       <>
-        <section className="studyToolbar">
-          {renderBookFilter(studyBookFilter, setStudyBookFilter)}
-          <input
+        <section className="studyToolbar favorites-toolbar">
+          <label className="favorites-search"><Search size={18} aria-hidden="true"/><input
             type="search"
             value={favoritesQuery}
             onChange={(event) => setFavoritesQuery(event.target.value)}
-            placeholder="搜索收藏标题、章节、备注"
-          />
-          <select value={favoritesSort} onChange={(event) => setFavoritesSort(event.target.value as FavoritesSort)}>
+            placeholder="搜索原文、书名或章节" aria-label="搜索收藏原文、书名或章节"
+          /></label>
+          {renderBookFilter(studyBookFilter, setStudyBookFilter)}
+          <select aria-label="收藏排序" value={favoritesSort} onChange={(event) => setFavoritesSort(event.target.value as FavoritesSort)}>
             <option value="recent">最近收藏</option>
             <option value="page">教材页码</option>
           </select>
         </section>
-        <section className="studyList">
+        <section className="studyList favorites-leaves" aria-label="收藏列表">
           {filteredFavorites.length === 0 ? (
             <div className="emptyState">
-              <strong>还没有收藏</strong>
-              <span>阅读器顶部的收藏按钮可以保存重点段落、页面或图表。</span>
-              <button className="readerControlButton" onClick={() => openBook(studyBookFilter === "all" ? defaultBookId : studyBookFilter)}>
+              <strong>{savedFavorites.length ? "没有匹配的收藏" : "还没有收藏"}</strong>
+              <span>{savedFavorites.length ? "可以换个关键词，或查看全部教材。" : "在阅读页圈选或长按一句话，再点「收藏原文」。"}</span>
+              {savedFavorites.length ? <button className="readerControlButton" onClick={() => { setFavoritesQuery(""); setStudyBookFilter("all"); }}>查看全部收藏</button> : <button className="readerControlButton" onClick={() => openBook(studyBookFilter === "all" ? defaultBookId : studyBookFilter)}>
                 去阅读
-              </button>
+              </button>}
             </div>
           ) : (
             filteredFavorites.map((item) => (
-              <article key={item.id} className="studyItem">
+              <article key={item.id} className={`studyItem ${item.quote ? "passage-card" : ""}`}>
                 <div>
-                  <p className="eyebrow">{item.bookTitle} · p. {item.page}</p>
-                  <h2>{item.title}</h2>
-                  <p>{item.chapterTitle}</p>
+                  <p className="favorite-source"><span>{item.bookTitle}</span>{!item.bookId.startsWith("personal-") && <small>第 {item.page} 页</small>}</p>
+                  {item.quote ? <blockquote lang={item.language}>{item.quote.text}</blockquote> : <><h2>{item.title}</h2><p>{item.chapterTitle}</p></>}
                 </div>
                 <div className="studyItemActions">
-                  <button onClick={() => openSourceAnchor(item)}>原文</button>
-                  <button onClick={() => deleteFavorite(item.id)}>取消</button>
+                  <button className="favorite-return" onClick={() => openSourceAnchor(item)}>回到原文 <ArrowRight size={15}/></button>
+                  <button className="favorite-remove" onClick={() => deleteFavorite(item.id)}>取消收藏</button>
                 </div>
               </article>
             ))
@@ -5131,6 +5241,7 @@ export function App() {
   }
 
   function openToc() {
+    pendingLanguageScrollRef.current = null;
     setReaderMenuOpen(false);
     setTocQuery("");
     setTocScope("book");
@@ -5335,17 +5446,25 @@ export function App() {
   }
 
   function lookupText(
-    text: string,
-    page: number,
-    sectionId: string,
-    blockId: string | undefined,
-    sourceText: string,
-    sourceStart?: number,
-    sourceEnd?: number
+    text: string, page: number, sectionId: string, blockId: string | undefined,
+    sourceText: string, sourceStart?: number, sourceEnd?: number,
+    intent?: "inspect-selection" | "save-selection" | "ai-selection"
   ) {
-    const range = personalBook?.textEn === sourceText && sourceStart !== undefined
+    const anchor = { bookId: currentBookId, blockId, sourceText, sourceStart, sourceEnd };
+    const savedWord = !intent && findSavedTerm(bookSavedTerms, text, anchor);
+    const pinnedWord = savedWord && (savedWord.exactSelection || savedAiMeaning(savedWord));
+    const savedPhrase = !intent && !pinnedWord ? savedPhraseAtOffset(bookSavedTerms, anchor) : undefined;
+    if (savedPhrase) {
+      text = sourceText.slice(savedPhrase.start, savedPhrase.end);
+      sourceStart = savedPhrase.start;
+      sourceEnd = savedPhrase.end;
+    }
+    const cardRange = personalBook?.textEn === sourceText && sourceStart !== undefined
       ? findPhraseCardAtRange(phraseRanges, sourceStart, sourceEnd) : undefined;
-    const target = range ? undefined : resolveDictionaryTarget(text, sourceText, sourceStart, sourceEnd, (key) => termIndex.get(key));
+    const preciseRange = Boolean(intent || pinnedWord || savedPhrase);
+    const range = cardRange && (!preciseRange || (cardRange.start === sourceStart && cardRange.end === sourceEnd)) ? cardRange : undefined;
+    const target = range ? undefined : resolveDictionaryTarget(text, sourceText, sourceStart, sourceEnd,
+      key => termIndex.get(key), preciseRange ? 1 : undefined);
     const query = range?.text || target?.query || text.trim();
     const phraseInput = normalizeLookup(text).includes(" ");
     const entry: TermEntry = range ? {term: range.text, translation: range.card.meaningZh,
@@ -5356,7 +5475,7 @@ export function App() {
       ?? lookupFallback(query);
     const section = lesson?.sections.find((item) => item.id === sectionId);
     const contextGloss = blockId ? manual?.contextGlosses?.[blockId] : undefined;
-    const sourceTranslation = range ? undefined : alignedBlockTranslation(section, blockId, page, manual?.contextGlosses, sourceText);
+    const sourceTranslation = range ? undefined : alignedBlockTranslation(section, blockId, page, manual?.contextGlosses, sentenceAtOffset(sourceText, sourceStart, sourceEnd));
     ensureOverlayHistory();
     setShowToc(false);
     setShowVocab(false);
@@ -5367,11 +5486,13 @@ export function App() {
       query,
       dictionaryTranslation: entry.translation,
       partOfSpeech: entry.partOfSpeech,
-      sourceText,
+      sourceText: sentenceAtOffset(sourceText, sourceStart, sourceEnd),
       sourceTranslation,
       contextGloss
     });
+    if (!range) context.exampleText = sentenceAtOffset(sourceText, sourceStart, sourceEnd);
     openLookup({
+      exactSelection: preciseRange,
       phraseCard: range?.card,
       query,
       entry,
@@ -5385,10 +5506,10 @@ export function App() {
       sourceOccurrence: target?.sourceOccurrence,
       sourceTranslation,
       context
-    });
+    }, intent);
   }
 
-  function lookupSelectedPhrase() {
+  function lookupSelectedPhrase(intent: "inspect-selection" | "save-selection" | "ai-selection") {
     if (!selectedPhrase) {
       return;
     }
@@ -5399,10 +5520,33 @@ export function App() {
       selectedPhrase.blockId,
       selectedPhrase.sourceText,
       selectedPhrase.sourceStart,
-      selectedPhrase.sourceEnd
+      selectedPhrase.sourceEnd,
+      intent
     );
     setSelectedPhrase(null);
     window.getSelection()?.removeAllRanges();
+  }
+
+  function dismissPassage() {
+    window.getSelection()?.removeAllRanges();
+    setSelectedPhrase(null);
+  }
+
+  function favoritePassage() {
+    if (!selectedPhrase) return;
+    const { quote, sectionId, blockId, page } = selectedPhrase;
+    const existing = savedFavorites.find(item => item.bookId === currentBookId && item.language === language && item.quote && samePassage(item.quote, quote));
+    if (existing) { dismissPassage(); setPassageMessage("这段原文已在收藏中"); return; }
+    const now = new Date().toISOString();
+    const item: SavedFavorite = { id: crypto.randomUUID(), bookId: currentBookId, bookTitle: currentBookTitleZh,
+      chapterId: currentLesson.id, chapter: currentLesson.chapter, chapterTitle: currentLesson.title[language], page,
+      sectionId, blockId, language, quote, title: quote.text, savedAt: now, updatedAt: now };
+    const next = [item, ...savedFavorites];
+    if (!persistSavedFavorites(next)) return;
+    persistenceSnapshotsRef.current.favorites = JSON.stringify(next);
+    setSavedFavorites(next);
+    dismissPassage();
+    setPassageMessage("已收藏原文，划线已保留");
   }
 
   function saveSelectedNote() {
@@ -5433,20 +5577,15 @@ export function App() {
     navigateTo("notes");
   }
 
-  function saveActiveTerm() {
-    if (!activeLookup || savedSet.has(`${currentBookId}:${normalizeLookup(activeLookup.query)}`)) {
-      return;
-    }
+  function saveLookupTerm(activeLookup: ActiveLookup, acceptedAi?: ContextCorrectionRecord) {
+    const anchor = lookupAnchor(activeLookup);
+    if (findSavedTerm(bookSavedTerms, activeLookup.query, anchor)) return;
     const now = new Date();
     const question = activeLookup.questionSource
-      ? allQuestions.find((item) => item.questionId === activeLookup.questionSource?.questionId)
-      : undefined;
+      ? allQuestions.find((item) => item.questionId === activeLookup.questionSource?.questionId) : undefined;
     const questionChapter = question ? Number(question.chapterId.replace(/\D+/g, "")) : Number.NaN;
-    const acceptedAi = aiLookupState.lookupId === activeLookupId(activeLookup) && aiLookupState.status === "accepted"
-      ? aiLookupState.correction
-      : undefined;
     const saved: SavedTerm = {
-      id: `${normalizeLookup(activeLookup.query)}-${now.getTime()}`,
+      id: crypto.randomUUID(),
       bookId: currentBookId,
       bookTitle: currentBookTitleZh,
       contentVersion: manual?.version,
@@ -5472,7 +5611,10 @@ export function App() {
       sourceTranslation: activeLookup.sourceTranslation,
       contextMeaning: activeLookup.context.meaning,
       contextExplanation: activeLookup.context.explanation,
-      contextCorrectionId: aiLookupState.status === "accepted" ? aiLookupState.correction?.id : undefined,
+      userMeaning: activeLookup.userMeaning,
+      contextCorrectionId: acceptedAi?.id,
+      aiSourceSentence: acceptedAi?.source.sourceText,
+      exactSelection: activeLookup.exactSelection,
       exampleText: activeLookup.context.exampleText,
       exampleTranslation: activeLookup.context.exampleTranslation,
       aiContextMeaning: acceptedAi?.after.contextMeaningZh,
@@ -5497,7 +5639,7 @@ export function App() {
       sourceDomain: activeLookup.questionSource?.domain,
       sourcePage: activeLookup.questionSource?.page ?? activeLookup.page
     };
-    setSavedTerms((items) => [saved, ...items]);
+    setSavedTerms(items => findSavedTerm(items, activeLookup.query, anchor) ? items : [saved, ...items]);
   }
 
   async function requestFlashAiSupplement(
@@ -5510,7 +5652,7 @@ export function App() {
       setFlashAiMessage("请先在“我的”中配置 DeepSeek API Key。");
       return;
     }
-    const sourceText = reviewExampleText || term.exampleText || term.sourceText;
+    const sourceText = sentenceAtOffset(term.sourceText, term.sourceStart, term.sourceEnd) || term.exampleText || reviewExampleText || "";
     if (!sourceText.toLocaleLowerCase().includes(term.term.toLocaleLowerCase())) {
       setFlashAiStatus("error");
       setFlashAiMessage("当前词条缺少包含目标词的可靠例句，请回到原文重新加入。");
@@ -5528,7 +5670,8 @@ export function App() {
         dictionaryPartOfSpeech: liveEntry?.partOfSpeech || term.partOfSpeech || "unknown",
         domain: term.sourceDomain || activeBook?.domainLabel || "Six Sigma",
         currentSentenceEn: sourceText,
-        currentSentenceZh: reviewExampleTranslation || term.exampleTranslation || term.sourceTranslation || "",
+        currentSentenceZh: sourceText === reviewExampleText ? reviewExampleTranslation || "" :
+          sourceText === term.exampleText ? term.exampleTranslation || "" : "",
         previousSentenceEn: "",
         previousSentenceZh: "",
         nextSentenceEn: "",
@@ -5537,6 +5680,8 @@ export function App() {
       const generatedAt = new Date().toISOString();
       setSavedTerms((items) => items.map((item) => item.id === term.id ? {
         ...item,
+        contextCorrectionId: undefined,
+        aiSourceSentence: sourceText,
         aiContextMeaning: analysis.result.contextMeaningZh,
         aiTranslation: analysis.result.sentenceTranslationZh,
         aiExplanation: analysis.result.explanationZh,
@@ -5556,66 +5701,42 @@ export function App() {
     }
   }
 
-  function advanceFlashReview(nextIds: string[]) {
-    setFlashSessionIds(nextIds);
-    setFlashQuizSelection("");
+  function openReviewedSource(term: SavedTerm) {
+    if (term.sourceType === "question") { openQuestionAnchor(term.sourceQuestionId); return; }
+    const { sourceStart: start, sourceEnd: end, sourceText, sectionId, blockId } = term;
+    const exact = start !== undefined && end !== undefined ? sourceText.slice(start, end) : "";
+    const quote = blockId && start !== undefined && end !== undefined && normalizeLookup(exact) === normalizeLookup(term.term)
+      ? { text: exact, segments: [{ sectionId, blockId, start, end, exact,
+        before: sourceText.slice(Math.max(0, start - 32), start).split("\n").pop() || "",
+        after: sourceText.slice(end, end + 32).split("\n")[0] }] } : undefined;
+    openSourceAnchor({ ...term, language: "en", quote });
+  }
+
+  function reviewSavedTerm(id: string, outcome: ReviewOutcome) {
+    if (ratingLock.current || flashSession.stage !== "answer" || flashSession.ids[flashSession.index] !== id ||
+      outcome !== flashSession.pendingRating) return;
+    ratingLock.current = true;
+    const isReinforcement = Object.hasOwn(flashSession.outcomes, id);
+    if (!isReinforcement) {
+      const now = new Date();
+      setSavedTerms(items => items.map(term => term.id === id ? scheduleTermReview(term, outcome, now) : term));
+      setDailyStats(stats => recordDailyReviewCompletion(stats, 1, now, flashSession.goal));
+    }
+    setFlashSession(nextReviewCard(flashSession, outcome));
     setFlashAiStatus("idle");
     setFlashAiMessage("");
-    if (flashReviewIndex + 1 >= nextIds.length) {
-      setFlashReviewStage("complete");
-      return;
-    }
-    setFlashReviewIndex((index) => index + 1);
-    setFlashReviewStage("quiz");
     window.requestAnimationFrame(() => {
       const scroller = document.querySelector<HTMLElement>("[data-flash-review-scroll]");
       if (scroller) scroller.scrollTop = 0;
     });
   }
 
-  function reviewSavedTerm(id: string, outcome: ReviewOutcome) {
-    const isReinforcement = flashSessionCompletedIds.includes(id);
-    const requeueCount = flashSessionRequeues[id] || 0;
-    let nextIds = flashSessionIds;
-
-    if (isReinforcement) {
-      if (outcome === "again" && requeueCount < 2) {
-        nextIds = [...flashSessionIds, id];
-        setFlashSessionRequeues((items) => ({ ...items, [id]: requeueCount + 1 }));
-      }
-      advanceFlashReview(nextIds);
-      return;
-    }
-
-    setSavedTerms((items) => items.map((item) => (item.id === id ? scheduleTermReview(item, outcome) : item)));
-    recordDailyCompletion(1, flashSessionGoal || undefined);
-    setFlashSessionCompletedIds((items) => [...items, id]);
-    setFlashSessionOutcomes((items) => ({ ...items, [id]: outcome }));
-    setFlashSessionReviewed((count) => count + 1);
-
-    if (outcome === "again" || outcome === "fuzzy") {
-      nextIds = [...flashSessionIds, id];
-      setFlashSessionRequeues((items) => ({ ...items, [id]: 1 }));
-    }
-    advanceFlashReview(nextIds);
-  }
-
   function startFlashReview() {
-    if (!flashDictionaryReady) {
-      return;
+    if (!hasPausedReview) {
+      const ids = flashReviewTerms.slice(0, plannedFlashCount).map(item => item.id);
+      if (!ids.length) return;
+      setFlashSession(newReviewSession(ids, Math.min(dailyStats.goal, dailyStats.completed + ids.length)));
     }
-    const ids = flashReviewTerms.slice(0, plannedFlashCount).map((item) => item.id);
-    const sessionGoal = Math.min(dailyStats.goal, dailyStats.completed + ids.length);
-    setFlashSessionIds(ids);
-    setFlashSessionSize(ids.length);
-    setFlashSessionCompletedIds([]);
-    setFlashSessionRequeues({});
-    setFlashSessionOutcomes({});
-    setFlashSessionGoal(sessionGoal);
-    setFlashReviewIndex(0);
-    setFlashSessionReviewed(0);
-    setFlashQuizSelection("");
-    setFlashReviewStage(ids.length > 0 ? "quiz" : "complete");
     setFlashReviewActive(true);
   }
 
@@ -5650,7 +5771,7 @@ export function App() {
   function currentFavoriteId(): string | undefined {
     return savedFavorites.find(
       (item) =>
-        item.bookId === currentBookId &&
+        !item.quote && item.bookId === currentBookId &&
         item.sectionId === currentSection.id &&
         (activeBlockId ? item.blockId === activeBlockId : true)
     )?.id;
@@ -5836,7 +5957,7 @@ export function App() {
     const blockClassName = [
       block.id === highlightBlockId ? "sourceHighlight" : "",
       savedNotes.some((note) => note.bookId === currentBookId && note.blockId === block.id) ? "hasNoteMarker" : "",
-      savedFavorites.some((favorite) => favorite.bookId === currentBookId && favorite.blockId === block.id) ? "hasFavoriteMarker" : ""
+      savedFavorites.some((favorite) => !favorite.quote && favorite.bookId === currentBookId && favorite.blockId === block.id) ? "hasFavoriteMarker" : ""
     ].filter(Boolean).join(" ");
     if (personalBook && block.kind === "paragraph" && block.text) {
       return <div key={block.id} className={`personalReadingBody ${blockClassName}`} data-block-id={block.id} data-page={blockPage}>
@@ -5962,6 +6083,7 @@ export function App() {
           <div className="readerToolbar">
           <button className="readerBack" data-reader-back aria-label={`返回${readerBackLabel}`} onClick={returnFromReader}><ArrowLeft size={19}/><span>{readerBackLabel}</span></button>
           <div className="headerActions">
+            <ReaderInkTool key={currentBookId + ":" + currentLesson.id + ":" + language} panelRef={readerRef}/>
             {(!personalBook || personalOutline.length > 1) && <button className="tocButton" onClick={openToc} aria-label="打开目录" aria-haspopup="dialog">
               <ListTree size={16} aria-hidden="true"/> 目录
             </button>}
@@ -6099,23 +6221,25 @@ export function App() {
 
       <p className="readerWatermark">Felix-Zuo · non-commercial study edition</p>
 
-      {selectedPhrase && (
-        <div className="selectionActions">
-          {language === "en" && (
-            <button className="aiSelectionAction" onClick={askAiAboutSelection}>
-              <Sparkles size={16} /> AI 简释
-            </button>
-          )}
-          {language === "en" && selectedPhrase.canLookup && (
-            <button onClick={lookupSelectedPhrase}>
-              查短语
-            </button>
-          )}
-          <button onClick={saveSelectedNote}>
-            摘录
-          </button>
+      {selectedPhrase && !isOverlayOpen && (
+        <div className="selectionActions passage-actions" role="group" aria-label="选段操作" onMouseDown={event => event.preventDefault()}>
+          <div className="passage-preview"><span lang={language}>{selectedPhrase.text}</span>
+            <button aria-label="取消选区" onClick={dismissPassage}>×</button>
+          </div>
+            {selectedPhrase.quote.segments.length === 1 && <div className="passage-expand"><span>扩选</span>
+              <button aria-label="扩选整句" onClick={() => readerRef.current && expandPassage(readerRef.current, selectedPhrase.quote, language, "sentence")}>整句</button>
+              <button aria-label="扩选整段" onClick={() => readerRef.current && expandPassage(readerRef.current, selectedPhrase.quote, language, "paragraph")}>整段</button>
+            </div>}
+          <div className="passage-buttons">
+            <button className="passage-favorite" onClick={favoritePassage}><BookmarkPlus size={16}/>收藏原文</button>
+            {selectedPhrase.canLookup && <button onClick={() => lookupSelectedPhrase("save-selection")}><BookOpen size={16}/>加入词本</button>}
+            {selectedPhrase.canLookup && <button onClick={() => lookupSelectedPhrase("inspect-selection")}><Search size={16}/>查释义</button>}
+            {language === "en" && <button className="aiSelectionAction" onClick={() => selectedPhrase.canLookup ? lookupSelectedPhrase("ai-selection") : askAiAboutSelection()}><Sparkles size={16}/>{selectedPhrase.canLookup ? "AI 释义" : "查看翻译"}</button>}
+            <button data-excerpt-note onClick={saveSelectedNote}><NotebookPen size={16}/>摘录</button>
+          </div>
         </div>
       )}
+      {passageMessage && !selectedPhrase && <p className="passage-toast" role="status">{passageMessage}</p>}
 
       {showToc && (
         <section

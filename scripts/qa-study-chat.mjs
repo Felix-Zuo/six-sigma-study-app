@@ -46,7 +46,14 @@ assert.equal(corrections.findAcceptedCorrection(bundle, {
 }), undefined, "Same phrase in another sentence must not reuse a sentence translation");
 assert.equal(corrections.findAcceptedCorrection(bundle, {
   ...lookup, sourceText: previous.source.sourceText
-}), previous, "The identical sentence remains reusable after an anchor move");
+}), undefined, "A different block may repeat a sentence with a different sense");
+assert.equal(corrections.findAcceptedCorrection(bundle, {
+  ...lookup, blockId: previous.source.blockId, sourceText: previous.source.sourceText
+}), previous, "An identical sentence in its original block reuses the saved meaning");
+const legacy = { ...previous, source: { ...previous.source, blockId: null } };
+assert.equal(corrections.findAcceptedCorrection({ ...bundle, corrections: [legacy] }, {
+  ...lookup, sourceText: previous.source.sourceText
+}), legacy, "Older corrections without a block remain available for an exact sentence");
 
 const cacheBase = ["reading", "book:chapter:block", "same source text"];
 const baseId = cache.createAiStudyCacheId(...cacheBase);

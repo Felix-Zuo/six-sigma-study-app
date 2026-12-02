@@ -125,6 +125,13 @@ function sentenceBoundaryAfter(text: string, index: number): number {
   return candidates.length > 0 ? index + Math.min(...candidates) + 1 : text.length;
 }
 
+/** Keep the original sentence around the selected occurrence, even when a
+ * personal article stores all its paragraphs in a single text block. */
+export function sentenceAtOffset(text: string, start?: number, end?: number): string {
+  if (!validOffset(start, text) || !validOffset(end, text) || end <= start) return text.trim();
+  return text.slice(sentenceBoundaryBefore(text, start), sentenceBoundaryAfter(text, end)).trim();
+}
+
 function removeFlattenedTableLabel(sourceText: string, target: string): string {
   const targetKey = target.toLocaleLowerCase();
   const duplicate = /\b([A-Za-z][A-Za-z'-]*)\s+\1\b/gi;

@@ -1,4 +1,4 @@
-const CACHE_NAME = "six-sigma-study-v0.11.0";
+const CACHE_NAME = "six-sigma-study-v0.12.0";
 const CORE_ASSETS = [
   "/manifest.webmanifest",
   "/icons/icon.svg",

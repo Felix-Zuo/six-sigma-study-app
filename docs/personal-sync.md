@@ -57,7 +57,7 @@ personal/{id}/r{revision}.json
 
 `GET /api/release` 无需配对，返回公开版本元数据：`version`、`versionCode`、`notes`、`apkUrl`、`sha256`、`size`、`publishedAt`。`apkUrl` 固定为同源 `/api/download`，manifest 不包含配对凭据、Blob URL 或私有内容。
 
-`GET /api/download` 必须携带相同 Bearer 凭据。服务器只读取配置中的固定 Private Blob APK，返回 `application/vnd.android.package-archive`，附文件长度，并直接流式交付，不把整包载入内存。响应 `private,no-store`，无客户端路径参数或公开直链。调用者完成下载后仍须校验 manifest 的 SHA-256、文件大小和版本，并交由系统安装程序验证签名。当前不支持分段续传。
+`GET /api/download` 必须携带相同 Bearer 凭据。服务器按当前版本清单中的 SHA-256，从同一团队的只读归档获取对应安装包。独立服务凭据只用于两端校验，用户配对码留在应用服务端。归档不可用时尝试原有的 Private Blob。服务返回 `application/vnd.android.package-archive`，附文件长度，并直接流式交付，不把整包载入内存。响应 `private,no-store`，无客户端路径参数或公开直链。调用者完成下载后仍须校验 manifest 的 SHA-256、文件大小和版本，并交由系统安装程序验证签名。当前不支持分段续传。
 
 Vercel 官方给出鉴权后从 Private Blob 流式响应的方式；其知识库说明流式响应可处理超过普通 4.5 MB 响应限制的内容。实际部署仍应完成真实 APK 整包下载、哈希与手机安装验证。
 

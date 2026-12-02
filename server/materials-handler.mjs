@@ -13,6 +13,10 @@ export function createMaterialsHandler({ env = process.env, storeFactory = creat
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
       authenticate(request, env);
       if (!["GET", "POST"].includes(request.method)) throw new ApiError(405, "method_not_allowed", "不支持此操作。");
+      const url = new URL(request.url);
+      if (request.method === "GET" && url.searchParams.get("connection") === "check") {
+        return jsonResponse({ paired: true }, 200, headers);
+      }
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(25000)]);
       const store = storeFactory({ env, signal });
       const repository = createPersonalRepository(store);
@@ -30,7 +34,6 @@ export function createMaterialsHandler({ env = process.env, storeFactory = creat
         }
         return jsonResponse(committed, 200, headers);
       }
-      const url = new URL(request.url);
       if (url.searchParams.get("changeToken") === "1") {
         return jsonResponse({ token: await store.materialChangeToken() }, 200, headers);
       }

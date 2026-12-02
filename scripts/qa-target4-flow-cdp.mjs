@@ -360,7 +360,7 @@ async function main() {
     return selection.toString();
   })()`);
   await waitFor("note selection action", () => evalPage(`Boolean(document.querySelector(".selectionActions button"))`));
-  await evalPage(`document.querySelector(".selectionActions button:last-child")?.click()`);
+  await evalPage(`document.querySelector(".selectionActions [data-excerpt-note]")?.click()`);
   await waitFor("notes page", () => evalPage(`document.querySelector('[data-app-view="notes"] .appPageHeader h1')?.textContent?.trim() === "笔记" && Boolean(document.querySelector(".studyItem textarea"))`));
   await waitForVisualIdle((expression) => evalPage(expression, true), { description: "notes page visual idle" });
   const notes = await evalPage(`(() => ({

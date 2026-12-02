@@ -174,8 +174,8 @@ async function main() {
   }))()`);
   const questionShot = await capture("04-question-vocabulary-expanded");
 
-  await evaluate(`Array.from(document.querySelectorAll(".vocabCollectionTabs button")).find((button) => button.textContent.includes("已掌握"))?.click()`);
-  await waitFor("mastered collection", () => evaluate(`document.querySelector(".vocabCollectionHeader h2")?.textContent.trim() === "已掌握"`));
+  await evaluate(`Array.from(document.querySelectorAll(".vocabCollectionTabs button")).find((button) => button.textContent.includes("较稳定"))?.click()`);
+  await waitFor("mastered collection", () => evaluate(`document.querySelector(".vocabCollectionHeader h2")?.textContent.trim() === "较稳定"`));
   await evaluate(`document.querySelector(".vocabLibraryToggle")?.click()`);
   await waitFor("mastered term expanded", () => evaluate(`Boolean(document.querySelector(".vocabLibraryDetails"))`));
   const mastered = await evaluate(`(() => ({
@@ -192,7 +192,7 @@ async function main() {
     openingBrand: splash.title === "FLY view" && splash.english === "For study and translation reference only. Non-commercial use." && splash.imageReady && splash.imageAlt === "" && splash.overflow <= 1,
     homeBrand: homeBrand.brand?.includes("FLY view") && homeBrand.title === "FLY view" && homeBrand.overflow <= 1,
     semanticCollectionControls: plan.tags.length === 3 && plan.tags.every((tag) => tag === "BUTTON") && plan.aria.every(Boolean),
-    collectionCountsVisible: plan.labels.some((label) => label.includes("2") && label.includes("教材词语")) && plan.labels.some((label) => label.includes("1") && label.includes("题目词语")) && plan.labels.some((label) => label.includes("1") && label.includes("已掌握")),
+    collectionCountsVisible: plan.labels.some((label) => label.includes("2") && label.includes("教材词语")) && plan.labels.some((label) => label.includes("1") && label.includes("题目词语")) && plan.labels.some((label) => label.includes("1") && label.includes("较稳定")),
     touchTargets: plan.targets.every(({ width, height }) => width >= 44 && height >= 44) && plan.overflow <= 1,
     manualCollection: manual.count === 2 && manual.terms.map((term) => term.toLowerCase()).includes("variation") && manual.terms.map((term) => term.toLowerCase()).includes("capability") && manual.selected?.startsWith("教材") && manual.scrollY === 0,
     questionCollection: question.count === 1 && question.term === "distinguish" && question.expanded === "true" && question.context?.length > 8 && question.sourceAction === "回到题目" && question.scrollY === 0 && question.overflow <= 1,

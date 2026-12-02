@@ -1,17 +1,8 @@
 /* Reader-only paper surface; existing global settings and study screens stay independent. */
 .appShell.appFrame.page-reader[data-app-view="reader"] {
-  --app-bg: #fbfaf7; --surface: #fffefa; --surface-muted: #f0efec;
-  --text: #24334c; --heading: #14233e; --heading-soft: #233b61; --text-muted: #68758a;
-  --accent: #2855c5; --accent-strong: #244eb3; --accent-soft: #eef3ff; --accent-text: #fff;
-  --border: #e1e6ee; --border-strong: #cbd4e3;
   background: var(--app-bg); padding: 0 24px 40px; max-width: 800px; min-height: 100dvh;
 }
-.appShell.appFrame.page-reader[data-app-view="reader"][data-theme="dark"] {
-  --app-bg: #131d2e; --surface: #182438; --surface-muted: #202e44;
-  --text: #d8e1ef; --heading: #f2f6ff; --heading-soft: #d7e2f8; --text-muted: #a6b4ca;
-  --accent: #8eadff; --accent-strong: #a9c0ff; --accent-soft: #263957; --accent-text: #14233e;
-  --border: #33425a; --border-strong: #53637b;
-}
+
 .appShell.appFrame.page-reader[data-app-view="reader"] .readerChrome { margin: 0 -24px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; background: var(--app-bg); }
 .appShell.appFrame.page-reader[data-app-view="reader"] .topBar { gap: 0; }
 .appShell.appFrame.page-reader[data-app-view="reader"] .readerToolbar { display: flex; align-items: center; gap: 6px; width: 100%; }
@@ -37,18 +28,50 @@
 .appShell.appFrame.page-reader[data-app-view="reader"] .sectionBlock { padding: 25px 0; border-radius: 0; }
 .appShell.appFrame.page-reader[data-app-view="reader"] .sectionTitle { font-size: 24px; margin: 0 0 22px; overflow-wrap: anywhere; }
 .appShell.appFrame.page-reader[data-app-view="reader"] .sectionMeta { color: var(--text-muted); font-size: 11px; font-weight: 500; }
-.appShell.appFrame.page-reader[data-app-view="reader"] .readerText { font-size: calc(18px * var(--text-scale, 1)); line-height: 1.9; overflow-wrap: anywhere; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerText { font-size: calc(1.125rem * var(--text-scale, 1)); line-height: 1.9; overflow-wrap: anywhere; }
 .appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingBody { display: block; min-width: 0; }
-.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingPart { margin: 0 0 1.15em; white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(18px * var(--text-scale, 1)); line-height: 1.9; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingPart { margin: 0 0 1.15em; white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(1.125rem * var(--text-scale, 1)); line-height: 1.9; }
 .appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingPart:last-child { margin-bottom: 0; }
-.appShell.appFrame.page-reader[data-app-view="reader"] h2.personalReadingPart { margin-top: 1.9em; margin-bottom: .8em; font-size: calc(20px * var(--text-scale, 1)); line-height: 1.5; font-weight: 650; letter-spacing: -.015em; color: var(--heading); }
+.appShell.appFrame.page-reader[data-app-view="reader"] h2.personalReadingPart { margin-top: 1.9em; margin-bottom: .8em; font-size: calc(1.25rem * var(--text-scale, 1)); line-height: 1.5; font-weight: 650; letter-spacing: -.015em; color: var(--heading); }
 .appShell.appFrame.page-reader[data-app-view="reader"] h2.personalReadingPart:first-child { margin-top: 0; }
 .appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingQuestion { margin-top: 1.6em; padding-top: 1.1em; border-top: 1px solid var(--border); font-weight: 600; color: var(--heading); }
 .appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingList { padding-left: 1em; text-indent: -1em; }
-.appShell.appFrame.page-reader[data-app-view="reader"][data-material-kind="memo"] .personalReadingPart { font-size: calc(16px * var(--text-scale, 1)); line-height: 1.9; }
-.appShell.appFrame.page-reader[data-app-view="reader"][data-material-kind="memo"] h2.personalReadingPart { font-size: calc(20px * var(--text-scale, 1)); }
-.appShell.appFrame.page-reader[data-app-view="reader"] .wordToken { white-space: normal; overflow-wrap: anywhere; }
-.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingBody .fv-phrase-mark { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .25em; text-decoration-thickness: 1.5px; }
+.appShell.appFrame.page-reader[data-app-view="reader"][data-material-kind="memo"] .personalReadingPart { font-size: calc(1rem * var(--text-scale, 1)); line-height: 1.9; }
+.appShell.appFrame.page-reader[data-app-view="reader"][data-material-kind="memo"] h2.personalReadingPart { font-size: calc(1.25rem * var(--text-scale, 1)); }
+.appShell.appFrame.page-reader[data-app-view="reader"] .wordToken {
+  padding: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.readerPanel .sectionBody ::selection {
+  color: var(--heading);
+  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface));
+}
+/* One inline decoration per expression lets the engine paint every line fragment,
+   including word spaces, while individual source offsets remain measurable. */
+.appShell.appFrame.page-reader[data-app-view="reader"] .fv-phrase-mark {
+  padding: 0;
+  text-decoration: underline solid var(--accent);
+  text-decoration-color: color-mix(in srgb, var(--accent) 68%, transparent);
+  text-decoration-thickness: max(1px, .078em);
+  text-underline-offset: .19em;
+  text-decoration-skip-ink: none;
+}
+.appShell.appFrame.page-reader[data-app-view="reader"] .fv-phrase-mark .wordToken {
+  padding: 0;
+  text-decoration: none;
+}
+.readerPanel { position: relative; --passage-ink: #9b581e; }
+.appShell[data-theme="dark"] .readerPanel { --passage-ink: #e6b47e; }
+.readerPanel ::highlight(fly-saved-passages) {
+  text-decoration: underline solid var(--passage-ink);
+  text-decoration-thickness: 1.5px;
+  text-decoration-skip-ink: none;
+}
+.readerPanel .savedPassageLines { position: absolute; inset: 0; pointer-events: none; overflow: hidden; user-select: none; }
+.savedPassageLines i { position: absolute; height: 1.5px; background: var(--passage-ink); }
 .appShell.appFrame.page-reader[data-app-view="reader"] .fv-phrase-hint { margin: 0 0 23px; padding: 0; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
 .appShell.appFrame.page-reader[data-app-view="reader"] .personalReaderEnd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 0; border-top: 1px solid var(--border); }
 .personalReaderEnd > p { color: var(--text-muted); font-size: 13px; margin: 0; }

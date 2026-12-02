@@ -1,3 +1,6 @@
+import { exerciseTranslationFlow } from "../tests/translation-flow.browser.mjs";
+import { exerciseMaterialEntry } from '../tests/material-entry.browser.mjs';
+import { exerciseFavoritePassages } from '../tests/passage-favorites.browser.mjs';
 // Real mobile Chromium with synthetic records and a disposable profile. No private service calls.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -5,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { build, preview } from 'vite';
+import { exerciseReaderUnderlines } from '../tests/reader-underlines.browser.mjs';
+import { exerciseReaderInk } from '../tests/reader-ink.browser.mjs';
 const root = process.cwd();
 const output = path.join(root, '.qa/reader-experience');
 fs.mkdirSync(output, { recursive: true });
@@ -47,7 +52,7 @@ try {
   evaluate = async expression => { const result = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }); if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text); return result.result?.value; };
   const view = name => until(`view ${name}`, () => evaluate(`document.querySelector('[data-app-view]')?.dataset.appView===${JSON.stringify(name)}&&!document.documentElement.dataset.transitionKind`));
   const tap = async selector => {
-    const point = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('Missing ${selector}');const visible=e.getBoundingClientRect(), x=visible.left+visible.width/2, y=visible.top+visible.height/2;if(!e.contains(document.elementFromPoint(x,y)))e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+    const point = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('Missing ${selector}');const visible=e.getBoundingClientRect(), x=visible.left+visible.width/2, y=visible.top+visible.height/2;if(!e.contains(document.elementFromPoint(x,y)))e.scrollIntoView({block:'center'});const r=Array.from(e.getClientRects()).find(rect=>rect.width&&rect.height&&e.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)));if(!r)throw Error('No tappable fragment');return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point }); await sleep(100);
   };
@@ -75,6 +80,8 @@ try {
   assert.equal(await evaluate('document.querySelectorAll(".progressSummary,.chapterCompletion").length'), 0);
   assert.equal(await evaluate('window.scrollY'), 0, 'an unopened book starts at its own cover');
   await evaluate('scrollTo(0,0)'); await shot('02-article-390'); checks.push('article has one title, readable paragraphs, and no textbook-only controls');
+  phase = 'handwriting'; await exerciseReaderInk({ cdp, evaluate, tap, until, shot });
+  checks.push('touch lasso, backward underline, Chinese characters, multitouch cancellation, Android back and ordinary touch scrolling');
   assert.ok(await evaluate('getComputedStyle(document.querySelector(".fv-phrase-mark.wordToken")).textDecorationLine.includes("underline")'));
   phase = 'phrase'; await tap('.fv-phrase-mark.wordToken');
   await until('lookup', () => evaluate('Boolean(document.querySelector("[aria-label=单词释义]"))'));
@@ -86,6 +93,9 @@ try {
   assert.equal(saved.sourceText, textEn); assert.equal(textEn.slice(saved.sourceStart, saved.sourceEnd).toLowerCase(), phrase.term);
   await tap('[aria-label="单词释义"] .closeButton'); await until('closed', () => evaluate('!document.querySelector("[aria-label=单词释义]")'));
   checks.push('split paragraphs preserve original phrase offsets, context, bilingual examples and saved source');
+  phase = 'continuous passage and expression underlines';
+  await exerciseReaderUnderlines({ cdp, evaluate, tap, until, shot });
+  checks.push('space hit testing, uninterrupted multi-word ink, multiline stored passages, English and Chinese fallback after resizing');
   phase = 'outline';
   await tap('.tocButton');
   const titles = await evaluate('[...document.querySelectorAll(".readerOutlineRow strong")].map(e=>e.textContent)');
@@ -153,11 +163,26 @@ try {
   await textButton('.vocabModeTabs button','词库'); await tap('.vocabLibraryToggle'); await textButton('.studyItemActions button','回到原文');
   await view('reader');
   assert.equal(await evaluate('document.querySelector(".sectionBody").lang'), 'en', 'vocabulary always returns to the original English passage');
-  const atSource = () => evaluate('[...document.querySelectorAll(".sourceTermHighlight")].some(e=>e.getBoundingClientRect().top>0&&e.getBoundingClientRect().bottom<innerHeight)');
-  assert.ok(await atSource()); await sleep(800); assert.ok(await atSource(), 'highlight remains on screen after pending layout and history events');
+  const atSource = () => evaluate(`(()=>{
+    const visible = r => r.top > 0 && r.bottom < innerHeight;
+    const ranges = Array.from(CSS.highlights?.get('fly-quote-return') || []);
+    if (ranges.some(r => r.toString().toLowerCase() === 'play it by ear' && visible(r.getBoundingClientRect()))) return true;
+    return [...document.querySelectorAll('.sourceTermHighlight')].some(e => visible(e.getBoundingClientRect()));
+  })()`);
+  await until('source highlight is painted after navigation', atSource); await sleep(800); assert.ok(await atSource(), 'highlight remains on screen after pending layout and history events');
   await tap('[data-reader-back]'); await view('vocab');
   checks.push('after a cold start and mobile reflow, the last section resumes; vocabulary restores and highlights its English source after reading Chinese');
+  phase = 'saved passages';
+  await textButton('.studyItemActions button','回到原文'); await view('reader');
+  await exerciseFavoritePassages({ evaluate, tap, textButton, until, view, shot, cdp });
+  checks.push('selected sentence offset, repeated passages, duplicate handling, restart, precise source return and removal');
+  phase = 'source aware translations';
+  await exerciseTranslationFlow({ evaluate, cdp, until, view, shot });
+  checks.push('supplied and manual translations, missing key, cancelled and racing queries, timeout, retry, distinct senses, durable revisions, short phrases and cached passage translations');
   assert.equal(errors.length, 0, JSON.stringify(errors));
+  phase = 'file import, continued reading and keyboard lookup';
+  await exerciseMaterialEntry({evaluate,tap,textButton,until,view,cdp,shot});
+  checks.push('TXT/Markdown file import including whole translation, recover from invalid file, immediate read, restore exact paragraph, keyboard lookup/focus and enlarged narrow layout');
   fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ ok: true, checks, screenshots, externalFetchesBlocked: await evaluate('window.__qaExternalCalls'), privateCredentialsRead: false }, null, 2));
   console.log(JSON.stringify({ ok: true, checks, screenshots }, null, 2));
 } catch (error) { if(cdp)try { const data=await cdp('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(output,'failure.png'),Buffer.from(data.data,'base64')); }catch{}; throw new Error(`${phase}: ${error.message}`, { cause: error }); }

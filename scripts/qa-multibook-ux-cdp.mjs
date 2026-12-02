@@ -243,7 +243,7 @@ async function main() {
     return selection.toString();
   })()`);
   await waitFor("selection actions", () => evalPage(`Boolean(document.querySelector(".selectionActions button"))`));
-  await evalPage(`document.querySelector(".selectionActions button:last-child")?.click()`);
+  await evalPage(`document.querySelector(".selectionActions [data-excerpt-note]")?.click()`);
   await waitFor("notes page", () => evalPage(`Boolean(document.querySelector(".appPageHeader h1")?.textContent?.includes("笔记") && document.querySelector(".studyItem"))`));
   const notesPage = await evalPage(`(() => ({
     itemCount: document.querySelectorAll(".studyItem").length,

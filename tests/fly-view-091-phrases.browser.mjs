@@ -168,7 +168,7 @@ try {
   checks.push({ name: "category-interview-ielts-reading-speaking-filters", passed: true });
 
   phase = "authored oral phrase";
-  const marks = await evaluate("Array.from(document.querySelectorAll('.readerPanel .wordToken')).filter(e=>e.textContent==='switch').map(e=>e.classList.contains('fv-phrase-mark'))");
+  const marks = await evaluate("Array.from(document.querySelectorAll('.readerPanel .wordToken')).filter(e=>e.textContent==='switch').map(e=>Boolean(e.closest('.fv-phrase-mark')))");
   assert.deepEqual(marks, [true, false], "Only the annotated source sentence receives a phrase underline");
   await screenshot("mobile-underlined-reader");
   await click(".readerPanel .wordToken.fv-phrase-mark[aria-label='查看表达 switch off 的用法']");

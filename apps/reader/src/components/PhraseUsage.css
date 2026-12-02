@@ -12,5 +12,4 @@
 .fv-phrase-transfer { margin-top: 12px; background: var(--surface-muted); padding: 12px; border-radius: 10px; display: flow-root; }
 .fv-phrase-transfer p[lang="zh-CN"] { color: var(--text-muted); font-size: 13px; margin-top: 6px; }
 .fv-phrase-transfer button { float: right; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; border: 0; background: var(--surface); color: var(--accent-strong); margin-left: 8px; }
-.appShell.page-reader .readerText .fv-phrase-mark { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .25em; text-decoration-thickness: 1.5px; }
 .fv-phrase-hint { color: var(--text-muted); font-size: 12px; margin: -10px 0 18px; }

@@ -42,6 +42,9 @@ export type SavedTerm = {
   contextMeaning?: string;
   contextExplanation?: string;
   contextCorrectionId?: string;
+  exactSelection?: boolean;
+  userMeaning?: string;
+  aiSourceSentence?: string;
   exampleText?: string;
   exampleTranslation?: string;
   aiContextMeaning?: string;
@@ -180,7 +183,8 @@ function normalizeSavedTerm(item: Partial<SavedTerm>): SavedTerm {
     query: term,
     dictionaryTranslation: translation,
     sourceText,
-    sourceTranslation: item.sourceTranslation
+    sourceTranslation: item.bookId?.startsWith("personal-") ? undefined : item.sourceTranslation,
+    personal: item.bookId?.startsWith("personal-")
   });
   const contextMeaning = !item.contextMeaning || item.contextMeaning === translation
     ? context.meaning
@@ -229,8 +233,11 @@ function normalizeSavedTerm(item: Partial<SavedTerm>): SavedTerm {
     contextMeaning,
     contextExplanation: item.contextExplanation || context.explanation,
     contextCorrectionId: item.contextCorrectionId,
+    userMeaning: typeof item.userMeaning === "string" ? item.userMeaning.trim() || undefined : undefined,
     exampleText,
     exampleTranslation,
+    exactSelection: item.exactSelection === true || undefined,
+    aiSourceSentence: typeof item.aiSourceSentence === "string" ? item.aiSourceSentence : undefined,
     aiContextMeaning: item.aiContextMeaning,
     aiTranslation: item.aiTranslation,
     aiExplanation: item.aiExplanation,
@@ -476,6 +483,7 @@ export function savedTermsToCsv(terms: SavedTerm[]): string {
     "contextCorrectionId",
     "exampleText",
     "exampleTranslation",
+    "userMeaning",
     "aiContextMeaning",
     "aiTranslation",
     "aiExplanation",
@@ -532,6 +540,7 @@ export function savedTermsToCsv(terms: SavedTerm[]): string {
     term.contextCorrectionId,
     term.exampleText,
     term.exampleTranslation,
+    term.userMeaning,
     term.aiContextMeaning,
     term.aiTranslation,
     term.aiExplanation,
