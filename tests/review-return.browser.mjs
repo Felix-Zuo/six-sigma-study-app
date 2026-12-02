@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 
 /** A synthetic article exercises the whole-card -> original -> same card return path. */
 export async function exerciseReviewReturn({ evaluate, waitFor, cdp, startReadyReview, capture }) {
-  const text = "The bank closes at five.\n\nWe sat on the bank and watched the river.";
+  const middle = Array.from({ length: 9 }, (_, i) => `At stop ${i+1}, we walked along a winding path and listened to the birds.`);
+  const text = ["The bank closes at five.", ...middle, "We sat on the bank and watched the river."].join("\n\n");
   const stamp = new Date(Date.now() - 60_000).toISOString();
   const material = { id: "qa-review-bank", category: "general", kind: "article", title: "Review test · Two meanings of bank",
-    textEn: text, textZh: "", terms: [], summary: "", source: "desktop", revision: 1, createdAt: stamp, updatedAt: stamp };
+    textEn: text, textZh: "银行五点关门。\n\n我们沿路散步，听鸟鸣，最后坐在河岸边看水。", terms: [], summary: "", source: "desktop", revision: 1, createdAt: stamp, updatedAt: stamp };
   const bookId = "personal-" + material.id;
   const sectionId = bookId + "-ch01-s01";
   const bankTerm = (id, start, meaning) => ({
@@ -37,8 +38,17 @@ export async function exerciseReviewReturn({ evaluate, waitFor, cdp, startReadyR
   assert.equal(await evaluate(`document.documentElement.scrollWidth<=document.documentElement.clientWidth+1`),true);
   await evaluate(`document.querySelector(".flashReturnSource").click()`);
   await waitFor("precise original second occurrence",()=>evaluate(`Array.from(CSS.highlights.get("fly-quote-return") || []).some(r=>r.toString()==="bank" && r.startContainer.parentElement.closest("[data-reading-part]")?.textContent.includes("watched the river"))`));
+  await waitFor("transition settled before changing language",()=>evaluate(`!document.documentElement.dataset.transitionKind`));
+  await evaluate(`window.scrollTo({top:0,behavior:"instant"});document.querySelector('[aria-label="切换阅读语言"]').click()`);
+  await waitFor("translated view",()=>evaluate(`document.querySelector('.modeButton')?.textContent.includes('看英文')`));
   await evaluate(`document.querySelector("[data-reader-back]").click()`);
   await waitFor("same reviewed answer",()=>evaluate(`document.querySelector(".flashDictionarySummary .dictionaryTranslation")?.textContent==="河岸（水边）"`));
+  await evaluate(`document.querySelector(".flashReturnSource").click()`);
+  await waitFor("English source reopened",()=>evaluate(`Array.from(CSS.highlights.get("fly-quote-return")||[]).some(r=>r.toString()==="bank")`));
+  await evaluate(`new Promise(resolve=>setTimeout(resolve,1000))`);
+  assert.equal(await evaluate(`Array.from(CSS.highlights.get("fly-quote-return")||[]).some(r=>{const box=r.getBoundingClientRect();return r.startContainer.parentElement.closest("[data-reading-part]")?.textContent.includes("watched the river") && box.top>=0 && box.bottom<=innerHeight})`),true);
+  await evaluate(`document.querySelector("[data-reader-back]").click()`);
+  await waitFor("corrected answer after quick return",()=>evaluate(`document.querySelector(".flashDictionarySummary .dictionaryTranslation")?.textContent==="河岸（水边）"`));
   await evaluate(`document.querySelector(".flashRatingActions button:last-child").click()`);
   await evaluate(`document.querySelector(".flashConfirmRating").click()`);
   await waitFor("bank sense prompt",()=>evaluate(`document.querySelector(".flashRecallContext")?.textContent.includes("closes at five")`));
@@ -49,5 +59,5 @@ export async function exerciseReviewReturn({ evaluate, waitFor, cdp, startReadyR
   await waitFor("two-context session complete",()=>evaluate(`Boolean(document.querySelector(".flashCompleteState"))`));
   const rows = await evaluate(`JSON.parse(localStorage.getItem("six-sigma-study:vocab:v1"))`);
   assert.equal(rows.every(row=>row.reviewCount===1&&row.reviewHistory.length===1&&row.status==="learning"&&Date.parse(row.nextReviewAt)>Date.now()),true);
-  return {ok:true, screenshot:await capture("09-completed-at-320"), keyboardReveal:true, textScale:"150%", exactSecondOccurrence:true, singleAnswerNotMastered:true};
+  return {ok:true, screenshot:await capture("09-completed-at-320"), keyboardReveal:true, textScale:"150%", exactSecondOccurrence:true, stableAfterLanguageChange:true, singleAnswerNotMastered:true};
 }

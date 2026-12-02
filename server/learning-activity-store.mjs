@@ -117,6 +117,7 @@ export function createLearningActivityRepository(store, clock = () => new Date()
       activityDay(day);
       const [daily, registrations] = await Promise.all([groups("daily/" + day + "/"), groups("devices/")]);
       const devices = [], known = new Map(), unknown = new Set();
+      let earlierObservations = 0;
       for (const [deviceId, { records, missing }] of registrations) {
         for (const row of records) {
           const prior = known.get(deviceId);
@@ -126,6 +127,15 @@ export function createLearningActivityRepository(store, clock = () => new Date()
         if (missing && !records.length) unknown.add(deviceId);
       }
       for (const [deviceId, { records, missing }] of daily) {
+        // A real earlier receipt is useful evidence up to its own timestamp.
+        // It never fills the legacy marker or acknowledges the missing device day.
+        if (missing) {
+          const earlier = await store.readJson("learning-activity/prior-evidence/daily/" + day + "/" + deviceId + ".json");
+          if (earlier) {
+            if (!records.length) earlierObservations++;
+            records.push(earlier.value);
+          }
+        }
         const newest = mergeDaily(records, deviceId, day);
         if (newest) {
           devices.push(newest);
@@ -145,6 +155,7 @@ export function createLearningActivityRepository(store, clock = () => new Date()
       }
       summary.missingDevices.sort((a, b) => a.deviceId.localeCompare(b.deviceId));
       summary.coverage.knownDeviceCount = new Set([...known.keys(), ...unknown]).size;
+      if (earlierObservations) summary.coverage.earlierObservations = earlierObservations;
       return summary;
     }
   };

@@ -114,6 +114,9 @@ export async function captureLearningVocabulary(terms:SavedTerm[],now=new Date()
 export function vocabularyStorageReadable():boolean {
   try {const raw=localStorage.getItem('six-sigma-study:vocab:v1');if(raw===null)return false;const entries:unknown=JSON.parse(raw);return Array.isArray(entries)&&entries.every(item=>item&&typeof item==='object'&&typeof item.term==='string'&&typeof item.nextReviewAt==='string'&&Number.isFinite(Date.parse(item.nextReviewAt)));}catch{return false;}
 }
+export function getActivityDeviceId():Promise<string|undefined> {
+  return transaction('readonly', async tx => (await requestValue<Identity|undefined>(tx.objectStore('meta').get('identity')))?.deviceId);
+}
 export async function listPendingLearningActivity():Promise<LearningActivitySnapshot[]>{
   return transaction('readonly',async tx=>(await requestValue<DayRecord[]>(tx.objectStore('days').getAll())).filter(record=>record.snapshot.revision>record.syncedRevision).map(record=>record.snapshot));
 }

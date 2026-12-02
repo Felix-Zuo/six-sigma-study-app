@@ -11,16 +11,19 @@ export function createArchiveProof(key, sha, timestamp = Date.now()) {
 
 // This isolated service only holds the package and its own read credential.
 // Each proof authorizes one digest for two minutes; there is no remote fallback.
-export function serveArchivedPackage(request, manifest, { key = process.env.FLY_VIEW_APK_ARCHIVE_KEY,
+export function serveArchivedPackage(request, packages, { key = process.env.FLY_VIEW_APK_ARCHIVE_KEY,
   directory = path.join(process.cwd(), "server", "private-release"), now = Date.now() } = {}) {
   const headers = new Headers({ "Cache-Control":"private, no-store", "Vercel-CDN-Cache-Control":"no-store", "X-Content-Type-Options":"nosniff" });
   if (request.method !== "GET") return new Response(null, {status:405, headers});
   const proof = request.headers.get("x-fly-release-proof") || "";
   const match = /^(\d{13})\.[a-f0-9]{64}$/.exec(proof);
-  if (!match || !/^[a-f0-9]{64}$/.test(key || "") || Math.abs(now - Number(match[1])) > 120000
-    || !timingSafeEqual(Buffer.from(proof), Buffer.from(createArchiveProof(key, manifest.sha256, Number(match[1]))))) {
+  if (!match || !/^[a-f0-9]{64}$/.test(key || "") || Math.abs(now - Number(match[1])) > 120000) {
     return new Response(null, {status:401, headers});
   }
+  const manifests = Array.isArray(packages) ? packages : [packages];
+  const manifest = manifests.find(entry => timingSafeEqual(Buffer.from(proof),
+    Buffer.from(createArchiveProof(key, entry.sha256, Number(match[1])))));
+  if (!manifest) return new Response(null, {status:401, headers});
   headers.set("Content-Type", "application/vnd.android.package-archive");
   headers.set("Content-Length", String(manifest.size));
   headers.set("x-fly-release-sha256", manifest.sha256);

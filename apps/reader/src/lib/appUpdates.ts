@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
-export const bundledAppVersion = { version: "0.12.0-beta", versionCode: 1200 };
+export const bundledAppVersion = { version: "0.12.1-beta", versionCode: 1201 };
 export const MAX_UPDATE_BYTES = 512 * 1024 * 1024;
 
 export type AppRelease = {

@@ -134,6 +134,18 @@ await test('confirmed migration gaps preserve old markers, accept real observati
   let merged=await migrated.get(day);
   assert.equal(merged.devices.length,1);assert.equal(merged.devices[0].revision,3);assert.equal(merged.totals.readingContactSeconds,current.reading.contactSeconds);
   assert.equal(merged.coverage.complete,false);assert.equal(merged.missingDevices[0].deviceId,other);
+  const priorDay = '2026-12-01';
+  const earlierSnapshot = {...current, day: priorDay, collectionStartedAt: priorDay+'T01:00:00.000Z', coverageStartAt:priorDay+'T01:00:00.000Z', observedThroughAt:priorDay+'T05:00:00.000Z', vocabulary:null, focusTerms:[], deviceId:other};
+  const oldReceipt = {snapshot:earlierSnapshot,receivedAt:priorDay+'T05:00:02.000Z'};
+  const otherDay = 'learning-activity/daily/'+priorDay+'/'+other+'.json';
+  markers.add(otherDay);
+  await original.createJson('learning-activity/prior-evidence/daily/'+priorDay+'/'+other+'.json',oldReceipt);
+  const evidence = await migrated.get(priorDay);
+  assert.equal(evidence.coverage.earlierObservations,1);
+  assert.equal(evidence.devices[0].receivedAt,oldReceipt.receivedAt);
+  assert.equal(evidence.coverage.complete,false);
+  assert.equal(evidence.totals.readingContactSeconds,earlierSnapshot.reading.contactSeconds);
+  markers.delete(otherDay);
   const next={...current,revision:4,reading:{...current.reading,contactSeconds:current.reading.contactSeconds+8}};
   await migrated.put(next);merged=await migrated.get(day);assert.equal(merged.devices[0].revision,4);assert.equal(merged.totals.readingContactSeconds,next.reading.contactSeconds);
   assert.equal((await original.readJson(daily)).value.snapshot.revision,1);
@@ -147,5 +159,24 @@ await test('client connection absence, POST failure and concurrent calls preserv
   await assert.rejects(()=>sync.syncLearningActivity());assert.equal(sync.getLearningActivitySyncStatus().phase,'error');
   globalThis.fetch=async(url,init)=>{calls++;const submitted=JSON.parse(init.body);return Response.json({deviceId:submitted.deviceId,day:submitted.day,acceptedRevision:submitted.revision});};
   const first=sync.syncLearningActivity(),second=sync.syncLearningActivity();assert.equal(first,second);assert.equal((await first).status,'synced');assert.ok(calls>=2);
+});
+await test('acknowledged activity is replayed only for this device and requested local dates', async () => {
+  const sample = await activity.getLocalLearningActivity('2026-12-02');
+  assert.ok(sample && sample.revision > 0);
+  assert.deepEqual(await activity.listPendingLearningActivity(), []);
+  globalThis.__connection = {endpoint: 'https://fly-view-personal.vercel.app', token: token + '-new'};
+  const posted = [];
+  globalThis.fetch = async (url, init) => {
+    if (!init.method) {
+      assert.equal(new URL(url).searchParams.get('recoverDevice'), sample.deviceId);
+      return Response.json({days: ['2026-12-02','2026-11-24']});
+    }
+    posted.push(JSON.parse(init.body));
+    return Response.json({deviceId: sample.deviceId, day: sample.day, acceptedRevision: sample.revision});
+  };
+  assert.equal((await sync.syncLearningActivity()).uploaded, 1);
+  assert.deepEqual(posted, [sample]);
+  assert.equal((await sync.syncLearningActivity()).uploaded, 0);
+  assert.deepEqual(await activity.listPendingLearningActivity(), []);
 });
 console.log(JSON.stringify({ok:true,checks},null,2));

@@ -1,6 +1,6 @@
 import { getSavedConnection } from './appUpdates';
 import { SERVICE_URL, subscribePersonalSyncStatus } from './personalSync';
-import { acknowledgeLearningActivity, learningActivityChangedEvent, listPendingLearningActivity } from './learningActivity';
+import { acknowledgeLearningActivity, getActivityDeviceId, getLocalLearningActivity, learningActivityChangedEvent, listPendingLearningActivity, type LearningActivitySnapshot } from './learningActivity';
 
 export const learningActivitySyncEvent='fly-view-learning-activity-sync';
 export type LearningActivitySyncStatus={phase:'idle'|'syncing'|'synced'|'not-connected'|'offline'|'error';message:string;lastSyncedAt?:string};
@@ -11,6 +11,31 @@ const publish=(next:LearningActivitySyncStatus)=>{status=next;window.dispatchEve
 export function subscribeLearningActivitySync(listener:(value:LearningActivitySyncStatus)=>void):()=>void{
   const handler=()=>listener(getLearningActivitySyncStatus());window.addEventListener(learningActivitySyncEvent,handler);return()=>window.removeEventListener(learningActivitySyncEvent,handler);
 }
+// A restored cloud space may request old, already-acknowledged days. Only the
+// original device can provide its stored snapshot. Never reconstruct past activity.
+let lastRecoveryCheck: { deviceId: string; token: string; next: number } | undefined;
+async function recoverableSnapshots(token: string): Promise<LearningActivitySnapshot[]> {
+  const deviceId = await getActivityDeviceId();
+  if (!deviceId) return [];
+  if (lastRecoveryCheck?.deviceId === deviceId && lastRecoveryCheck.token === token && Date.now() < lastRecoveryCheck.next) return [];
+  lastRecoveryCheck = { deviceId, token, next: Date.now() + 300_000 };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const response = await fetch(SERVICE_URL + '/api/learning-activity?recoverDevice=' + encodeURIComponent(deviceId), {
+      headers: {Authorization: 'Bearer ' + token}, redirect: 'error', cache: 'no-store', signal: controller.signal
+    });
+    if (!response.ok) return [];
+    const result = await response.json();
+    if (!Array.isArray(result.days) || result.days.length > 31 || !result.days.every((day: unknown) => typeof day === 'string' && /^20\d\d-\d\d-\d\d$/.test(day))) return [];
+    const days = await Promise.all((result.days as string[]).map(day => getLocalLearningActivity(day)));
+    const found = days.filter((snapshot): snapshot is LearningActivitySnapshot => snapshot?.deviceId === deviceId && snapshot.revision > 0);
+    if (!found.length) lastRecoveryCheck.next = Date.now() + 86_400_000;
+    return found;
+  } catch { return []; }
+  finally { clearTimeout(timer); }
+}
+
 export function syncLearningActivity():Promise<{uploaded:number;status:LearningActivitySyncStatus['phase']}>{
   if(inFlight)return inFlight;
   inFlight=(async()=>{
@@ -19,7 +44,10 @@ export function syncLearningActivity():Promise<{uploaded:number;status:LearningA
     if(connection.endpoint!==SERVICE_URL)throw new Error('学习统计只允许同步到FLY view个人空间。');
     if(navigator.onLine===false){publish({...status,phase:'offline',message:'学习统计保存在本机，联网后重试。'});return {uploaded:0,status:'offline' as const};}
     publish({...status,phase:'syncing',message:'正在同步学习统计…'});let uploaded=0;
-    for(const snapshot of await listPendingLearningActivity()){
+    const pending = await listPendingLearningActivity();
+    const replay = await recoverableSnapshots(connection.token);
+    const freshDays = new Set(pending.map(snapshot => snapshot.day));
+    for(const snapshot of [...pending, ...replay.filter(snapshot => !freshDays.has(snapshot.day))]){
       const saved=await getSavedConnection();if(!saved||saved.token!==connection.token)throw new Error('个人空间连接已改变，请重新同步学习统计。');
       const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),20000);
       try{

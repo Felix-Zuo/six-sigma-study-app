@@ -23,6 +23,15 @@ try {
   assert.equal(archive(request(proof(createArchiveProof(key, "0".repeat(64))))).status, 401);
   assert.equal(archive(request(proof(createArchiveProof(key, sha256, Date.now()-125000)))).status, 401);
   assert.equal(archive(request(proof(createArchiveProof("0".repeat(64), sha256)))).status, 401);
+  const previous = bytes.subarray(0,split);
+  const previousSha = createHash("sha256").update(previous).digest("hex");
+  const both = [{ ...manifest, parts }, { sha256:previousSha, size:previous.length, parts:[parts[0]] }];
+  for (const [digest, expected] of [[sha256,bytes],[previousSha,previous]]) {
+    const served = serveArchivedPackage(request(proof(createArchiveProof(key,digest))),both,{directory,key});
+    assert.equal(served.headers.get("x-fly-release-sha256"),digest);
+    assert.deepEqual(Buffer.from(await served.arrayBuffer()),expected);
+  }
+  assert.equal(serveArchivedPackage(request(proof(createArchiveProof(key,"0".repeat(64)))),both,{directory,key}).status,401);
   const env = {FLY_VIEW_SYNC_TOKEN:token, FLY_VIEW_APK_ARCHIVE_ORIGIN:service, FLY_VIEW_APK_ARCHIVE_KEY:key};
   const authorized = new Request(manifest.apkUrl, {headers:{Authorization:"Bearer "+token}});
   let calls = 0;

@@ -86,6 +86,17 @@ export function createPostgresObjectStore({ env = process.env, signal, sql = neo
       const hasMore = rows.length > 1;
       return { paths: path ? [path] : [], hasMore, ...(hasMore ? { cursor: sealCursor(path, cursorKey) } : {}) };
     },
+    async missingActivityDays(deviceId) {
+      const rows = await query(`SELECT split_part(old.pathname, '/', 3) AS day
+        FROM fly_view_private.objects old
+        WHERE old.value = 'null'::jsonb AND old.pathname LIKE 'learning-activity/daily/%'
+          AND split_part(old.pathname, '/', 4) = $1 || '.json'
+          AND NOT EXISTS (SELECT 1 FROM fly_view_private.objects newer
+            WHERE newer.pathname = replace(old.pathname, 'learning-activity/daily/', 'learning-activity/recovery-v1/daily/')
+              AND newer.value <> 'null'::jsonb)
+        ORDER BY old.pathname LIMIT 31`, [deviceId]);
+      return rows.map(row => row.day);
+    },
     async listPaths(prefix) {
       const paths = []; let after = "";
       for (;;) {

@@ -80,6 +80,9 @@ export function buildDailyReportMaterial({ date, summary, now }) {
       lines.push('这次同步覆盖的记录里，阅读和复习都是零。现在就给英语五分钟：打开晨读，读第一段，从词本挑一个表达，用它讲讲你今天做过的事。读完马上开口。');
     } else lines.push('留五分钟给下一轮：从当前到期列表挑一个词和一个短语，先遮住释义回想，再选一个放进自己的口语回答。');
   }
+  if (summary.coverage.earlierObservations) {
+    lines.push('部分设备只能取回较早的历史快照。这里保留截至最后观测时间的实测数据，此后的学习量仍未知。');
+  }
   lines.push('本日新记录到达后，系统只更新仍保持自动生成内容的日报；你手动修改或删除后，系统会保留你的选择。每次补齐都会更新上方时间，不回写为 16:30 的状态。');
 
   return validatePersonalMaterial({

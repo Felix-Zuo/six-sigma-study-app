@@ -2734,11 +2734,12 @@ export function App() {
   }
 
   function returnFromReader() {
+    pendingLanguageScrollRef.current = null;
     const origin = readerOriginRef.current;
     cancelAnimationFrame(readerJumpFrameRef.current);
     saveReadingPositionRef.current();
     setReaderMenuOpen(false);
-    setImmersiveMode(false);
+    setIsImmersive(false);
     runSpatialTransition("navigation", () => setView(origin.view), {
       prepareDestination: async () => {
         for (let attempt = 0; attempt < 60; attempt++) {
@@ -2799,6 +2800,7 @@ export function App() {
   };
 
   function openSourceAnchor(anchor: SourceAnchor) {
+    pendingLanguageScrollRef.current = null;
     rememberReaderOrigin(anchor.bookId);
     const targetBookLoaded = anchor.bookId === currentBookId && manual?.bookId === anchor.bookId;
     const target: ReaderPosition = {

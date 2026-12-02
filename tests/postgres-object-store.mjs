@@ -97,7 +97,16 @@ try {
   // Prefix filtering, page boundaries, exact ordering, and incomplete data propagation.
   await db.exec("INSERT INTO fly_view_private.objects(pathname,value) SELECT 'test_bulk/'||lpad(i::text,4,'0')||'.json', '{}'::jsonb FROM generate_series(1,427) AS i");
   const paths=await store.listPaths("test_bulk/");assert.equal(paths.length,427);assert.equal(paths[426],"test_bulk/0427.json");
-  await markers("learning-activity/devices/unknown.json");
-  await assert.rejects(createLearningActivityRepository(store).get("2026-12-02"),unrecovered);
+  const device = "synthetic-source-device";
+  await markers("learning-activity/devices/" + device + ".json");
+  const interrupted = await createLearningActivityRepository(store).get("2026-12-02");
+  assert.equal(interrupted.totals, null);
+  assert.deepEqual(interrupted.missingDevices.map(row => row.deviceId), [device]);
+  const day = "2026-12-02/" + device + ".json";
+  await markers("learning-activity/daily/" + day);
+  assert.deepEqual(await store.missingActivityDays(device), ["2026-12-02"]);
+  assert.deepEqual(await store.missingActivityDays("synthetic-other-device"), []);
+  await store.createJson("learning-activity/recovery-v1/daily/" + day, { source: "device" });
+  assert.deepEqual(await store.missingActivityDays(device), []);
   console.log(JSON.stringify({ok:true,realPostgreSQL:true,externalRequests:0,queries:count.queries}));
 } finally {await db.close();}
