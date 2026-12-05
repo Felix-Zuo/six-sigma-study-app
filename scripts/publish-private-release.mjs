@@ -33,7 +33,7 @@ export async function publishReleaseObject(config, bytes, sha256, fetchImpl = fe
   }
   // Verify the entire upstream object, including the winner of a concurrent PUT.
   // The public release manifest is only updated after this completes.
-  const stored = await fetchReleaseObject(config, release, AbortSignal.timeout(240000), fetchImpl);
+  const stored = await fetchReleaseObject(config, release, AbortSignal.timeout(15 * 60_000), fetchImpl);
   const digest = createHash('sha256');
   let length = 0;
   for await (const chunk of stored.stream) { length += chunk.length; digest.update(chunk); }

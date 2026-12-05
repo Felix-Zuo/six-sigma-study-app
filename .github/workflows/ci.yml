@@ -54,7 +54,9 @@ jobs:
       - name: Personal API and assistant contracts
         run: |
           node scripts/qa-personal-api.mjs
+          node scripts/qa-private-release-archive.mjs
           node scripts/qa-daily-delivery.mjs
+          node scripts/qa-reading-runner.mjs
           node scripts/qa-material-changes.mjs
           node scripts/qa-cloud-reading.mjs
           node scripts/qa-workflow-reading.mjs
