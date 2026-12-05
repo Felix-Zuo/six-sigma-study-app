@@ -14,6 +14,10 @@
 
 入口采用 Vercel Node.js Web Standard `fetch` 导出。应用部署配置应保留 `api/*.mjs` 和导入的 `server/*.mjs`，下载函数应具有足够的执行时间。安装包通过独立的发布工具上传，素材接口只接收 JSON。
 
+## 发布正式服务
+
+先在 GitHub 核对默认分支 `main` 的提交 SHA 和该提交通过的 CI，再把同一 SHA 部署到现有的 Vercel 项目 `fly-view-personal`。部署完成后核对生产域名对应的 SHA，并在正式站验证公开版本信息和已配对的材料读取。晨读和日报由云端定时任务独立投递，日常内容更新无需重新部署应用。[FLY view 正式站](https://fly-view-personal.vercel.app)
+
 ## 素材 API
 
 所有素材请求必须携带 `Authorization: Bearer <配对凭据>`。凭据只放请求头；不放 URL、JSON 素材、二维码的公开网页内容或日志。响应明确禁止浏览器和 CDN 缓存。CORS 不代替 Bearer 鉴权。
