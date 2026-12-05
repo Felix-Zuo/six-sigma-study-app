@@ -4,14 +4,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
-import {createServer} from 'vite';
+import {build, preview} from 'vite';
 const browserPath=[process.env.CHROME_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','/usr/bin/chromium'].filter(Boolean).find(fs.existsSync);
 if(!browserPath)throw new Error('Chromium is required.');
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'fly-view-activity-browser-'));
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let browser,vite,ws;const checks=[];
 try{
-  vite=await createServer({configFile:path.resolve('apps/reader/vite.config.ts'),root:path.resolve('apps/reader'),server:{host:'127.0.0.1',port:0},logLevel:'error'});await vite.listen();
+  const config={configFile:path.resolve('apps/reader/vite.config.ts'),root:path.resolve('apps/reader'),build:{outDir:path.join(profile,'app'),emptyOutDir:true},logLevel:'error'};
+  await build(config);vite=await preview({...config,preview:{host:'127.0.0.1',port:0}});
   browser=spawn(browserPath,['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking',`--user-data-dir=${profile}`,'--remote-debugging-port=0','about:blank'],{windowsHide:true,stdio:'ignore'});
   for(let i=0;i<100&&!fs.existsSync(path.join(profile,'DevToolsActivePort'));i++)await sleep(100);
   const port=fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0];
@@ -48,6 +49,8 @@ try{
   await evaluate(`localStorage.setItem('six-sigma-study:vocab:v1',${JSON.stringify(JSON.stringify([term]))});location.reload()`);await view('home');await nav('复习');await view('vocab');
   await until('review ready',()=>evaluate(`Boolean(document.querySelector('.vocabStartButton:not(:disabled)'))`));await click('.vocabStartButton');await until('quiz',()=>evaluate(`Boolean(document.querySelector('.flashUnknownAction'))`));await click('.flashUnknownAction');await until('rating',()=>evaluate(`Boolean(document.querySelector('.flashRatingActions'))`));
   await evaluate(`[...document.querySelectorAll('.flashRatingActions button')].find(el=>el.querySelector('strong')?.textContent==='模糊')?.click()`);
+  await until('rating ready to confirm',()=>evaluate("document.querySelector('.flashConfirmRating')?.disabled === false"));
+  await click('.flashConfirmRating');
   await until('persisted daily self-rating',async()=>((await read())?.reviews.phrase.fuzzy??0)===1);const reviewed=await read();assert.equal(reviewed.focusTerms[0].term,'work around');assert.equal(reviewed.focusTerms[0].evidence,'fsrs-self-rating');assert.equal(reviewed.vocabulary.total,1);
   await until('reinforcement quiz',()=>evaluate(`Boolean(document.querySelector('.flashUnknownAction'))`));await click('.flashUnknownAction');await until('reinforcement rating',()=>evaluate(`Boolean(document.querySelector('.flashRatingActions.reinforcement'))`));await evaluate(`[...document.querySelectorAll('.flashRatingActions button')].find(el=>el.querySelector('strong')?.textContent==='记得')?.click()`);await sleep(300);
   assert.deepEqual((await read()).reviews,reviewed.reviews);checks.push('real phrase self-rating persists once; reinforcement does not fabricate a second FSRS review');

@@ -215,14 +215,16 @@ try {
     const term = await evaluate("document.querySelector('.flashCard h2').textContent");
     const card = [oralCard, academicCard].find(item => item.term === term);
     assert.ok(card, `Unexpected review term ${term}`);
-    await textButton("看答案", ".flashQuiz"); await click(".flashMoreDetails summary");
+    await click(".flashQuiz .flashUnknownAction"); await click(".flashMoreDetails summary");
     const answer = await evaluate("document.querySelector('.flashAnswer').textContent");
     for (const value of [card.contextMeaning, card.usageTip, card.exampleEn, card.exampleZh]) assert.ok(answer.includes(value), `Refresh lost review field ${value}`);
     await evaluate("document.querySelector('.fv-phrase-usage')?.scrollIntoView({block:'center'})");
     await screenshot(`mobile-review-${i + 1}`);
     await textButton("记得", ".flashRatingActions");
+    await until("rating ready to confirm", () => evaluate("document.querySelector('.flashConfirmRating')?.disabled === false"));
+    await click(".flashConfirmRating");
   }
-  await until("review completion", () => evaluate("!document.querySelector('.flashQuiz') && !document.querySelector('.flashAnswer')"));
+  await until("review completion", () => evaluate("Boolean(document.querySelector('.flashCompleteState'))"));
   checks.push({ name: "save-refresh-review-two-complete-cards", passed: true });
   }
   assert.equal(errors.length, 0, JSON.stringify(errors));

@@ -191,8 +191,13 @@ try {
  phase='deleted report and responsive home';
  const deleted={...fixture('daily-report-2026-12-05','Deleted synthetic report'),deletedAt:stamp};
  await evaluate(`window.__qa.cloud['daily-report-2026-12-05']=${JSON.stringify(deleted)};window.__qaSetTime('2026-12-05T17:00:00+08:00')`);
- await until('deleted report',async()=>(await dailyText()).includes('这份材料已移除'));
- await button('重试','[data-daily-kind="report"]');await until('delete rechecked',()=>evaluate("!document.querySelector('.fv-daily-learning-opening button')"));assert.equal(await evaluate('window.__qa.posts'),postsAfterCreated);await view('home');
+ await until('retry the deleted report',()=>evaluate(`(() => {
+   const report = document.querySelector('[data-daily-kind="report"]');
+   const retry = report?.querySelector('button');
+   if (!report?.textContent.includes('这份材料已移除') || retry?.textContent.trim() !== '重试' || retry.disabled) return false;
+   retry.click();
+   return true;
+ })()`));await until('delete rechecked',()=>evaluate("!document.querySelector('.fv-daily-learning-opening button')"));assert.equal(await evaluate('window.__qa.posts'),postsAfterCreated);await view('home');
  await screenshot('mobile-home');
  for(const width of [320,1280]){await cdp('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<600});await screenshot(width===320?'small-home':'desktop-home');}
  checks.push({name:'deleted-report-not-regenerated',passed:true});

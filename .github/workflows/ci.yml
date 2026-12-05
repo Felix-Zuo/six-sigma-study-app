@@ -71,6 +71,12 @@ jobs:
           node scripts/qa-phrase-cards.mjs
           node tests/material-classification.test.mjs
 
+      - name: Verify private database and notification recovery with synthetic data
+        run: |
+          npm install --prefix "$RUNNER_TEMP/fly-view-postgres" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.1
+          node tests/postgres-object-store.mjs "$RUNNER_TEMP/fly-view-postgres/node_modules/@electric-sql/pglite/dist/index.js"
+          node tests/push-identity.mjs
+
       - name: Documentation link check
         run: npm run docs:links
 
