@@ -84,7 +84,9 @@ try {
  const view=async name=>until(`view ${name}`,()=>evaluate(`document.querySelector('[data-app-view]')?.dataset.appView===${JSON.stringify(name)}&&!document.documentElement.dataset.transitionKind`));
  const dailyText=()=>evaluate("document.querySelector('.fv-daily-learning')?.textContent||''");
  const reader=async id=>{await view('reader');await until('exact reader ID',()=>evaluate(`document.querySelector('[data-app-view="reader"]')?.dataset.bookId===${JSON.stringify('personal-'+id)}&&!!document.querySelector('.readerPanel')`));};
- const back=async()=>{await evaluate("window.__qa.now+=100;document.dispatchEvent(new Event('backbutton'))");await view('home');};
+ // The app de-duplicates physical back events using the monotonic clock.
+ // Advancing the simulated study date alone does not model a second press.
+ const back=async()=>{await pause(100);await evaluate("window.__qa.now+=100;document.dispatchEvent(new Event('backbutton'))");await view('home');};
  const screenshot=async name=>{await evaluate('window.scrollTo(0,0)');await pause(150);const overflow=await evaluate('document.documentElement.scrollWidth-document.documentElement.clientWidth');assert.ok(overflow<=1,`${name} horizontal overflow ${overflow}`);const shot=await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(artifacts,name+'.png'),Buffer.from(shot.data,'base64'));screenshots.push(name+'.png');checks.push({name,overflow});};
  await cdp('Page.enable');await cdp('Runtime.enable');await cdp('Page.addScriptToEvaluateOnNewDocument',{source:setup});
  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
@@ -145,7 +147,7 @@ try {
  phase='notification wait and native back cancellation';
  await evaluate(`window.__qa.offline=false;window.__qa.cloud['daily-reading-2026-12-03']=${JSON.stringify(article('2026-12-03'))};window.__qa.held['daily-reading-2026-12-03']=true;window.__qaSetTime('2026-12-03T07:31:00+08:00');window.__qaSendUrl('flyview://daily?kind=article&date=2026-12-03');`);
  await until('waiting exact material',()=>evaluate("!!window.__qa.releases['daily-reading-2026-12-03']&&!!document.querySelector('.fv-daily-learning-opening button')"));
- await back();assert.equal(await evaluate('window.__qa.exits'),0);
+ await back();await until('pending notification cancelled',async()=>(await dailyText()).includes('已取消打开'));assert.equal(await evaluate('window.__qa.exits'),0);
  await evaluate("window.__qa.held['daily-reading-2026-12-03']=false;window.__qa.releases['daily-reading-2026-12-03']?.()");await pause(400);await view('home');
  checks.push({name:'back-cancels-pending-open-late-result-does-not-navigate',passed:true});
 
