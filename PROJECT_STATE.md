@@ -18,7 +18,11 @@ The final product must support full-manual offline reading, position-preserving 
 - English aligned manual used by scripts: `D:\0A OpenClaw\projects\6sigma\sources\manual_en_aligned.docx`
 - Source PDF used by coverage QA: `D:\0A OpenClaw\projects\6sigma\sources\source_manual.pdf`
 
-## Current Evidence
+## Current release
+
+FLY view 0.12.1-beta (Android 1201) is the signed mobile release. The paired Android app and web reader share the private PostgreSQL library. The cloud jobs release reading at 07:30 and the learning report at 16:30 in Asia/Shanghai. Operational configuration and restore procedures are in [personal sync](docs/personal-sync.md) and [storage migration](docs/personal-storage-migration.zh.md). Private materials, user activity, access credentials and signed packages are maintained outside the public repository.
+
+## Archived verification for Beta 0.8.15
 
 - Product version: `Beta 0.8.15` (`0.8.15-beta.0` in npm, Android `versionCode 815` / `versionName 0.8.15-beta`). During the current beta line, each user-facing update increments the patch version.
 - Branch: `main`

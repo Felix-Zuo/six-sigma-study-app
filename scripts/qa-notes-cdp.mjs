@@ -146,7 +146,7 @@ async function main() {
   })()`);
 
   await waitFor("selection actions", () => evalPage(`Boolean(document.querySelector(".selectionActions button"))`));
-  await evalPage(`document.querySelector(".selectionActions button:last-child")?.click()`);
+  await evalPage(`document.querySelector(".selectionActions [data-excerpt-note]")?.click()`);
   await waitFor("notes page", () => evalPage(`document.querySelector(".appPageHeader h1")?.textContent?.includes("笔记") && Boolean(document.querySelector(".studyItem"))`));
 
   const savedState = await evalPage(`(() => {

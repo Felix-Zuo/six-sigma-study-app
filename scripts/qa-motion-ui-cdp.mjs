@@ -83,25 +83,26 @@ async function main() {
         settledNaturally: settled.transitionKind === null && settled.shellOpacity === 1 && settled.shellTransform === "none",
         noHorizontalOverflow: settled.horizontalOverflow <= 1,
         // This wall-clock value also includes CDP polling, screenshot capture, and
-        // cold content preparation. Keep it as a hang guard; opacity state checks
-        // above enforce the actual 90/170 ms animation contract.
+        // cold content preparation. Keep it as a hang guard.
         conciseTiming: elapsedMs < (destination === "reader" ? 2500 : 1800)
       }
     };
   }
 
   const routes = [];
-  routes.push(await verifyRoute("home-to-vocabulary", () => click(".workspaceEdgeNav", "单词"), "vocab"));
-  routes.push(await verifyRoute("vocabulary-to-questions", () => click('nav[aria-label="主导航"]', "刷题"), "questions"));
-  routes.push(await verifyRoute("questions-to-home", () => click('nav[aria-label="主导航"]', "首页"), "home"));
-  routes.push(await verifyRoute("home-to-reader", () => click(".workspaceContinue"), "reader"));
-  routes.push(await verifyRoute("reader-to-home", () => click('[aria-label="返回书库"]'), "home"));
+  // 0.9 moves the library to its own route and question training to home.
+  // Preserve the same transition/geometry assertions through current controls.
+  routes.push(await verifyRoute("home-to-vocabulary", () => click(".fv-home .review-return"), "vocab"));
+  routes.push(await verifyRoute("vocabulary-to-library", () => click('nav[aria-label="主导航"]', "材料"), "library"));
+  routes.push(await verifyRoute("library-to-home", () => click('nav[aria-label="主导航"]', "学习"), "home"));
+  routes.push(await verifyRoute("home-to-reader", () => click(".fv-continue"), "reader"));
+  routes.push(await verifyRoute("reader-to-source-home", () => click('[data-reader-back]'), "home"));
 
   await cdp.send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }]
   });
   const reducedStartedAt = Date.now();
-  const reducedClicked = await click('nav[aria-label="主导航"]', "单词");
+  const reducedClicked = await click('nav[aria-label="主导航"]', "复习");
   await waitFor("reduced destination", () => evaluate(`document.querySelector('[data-app-view]')?.getAttribute('data-app-view') === 'vocab'`));
   await waitForVisualIdle(evaluate, { description: "reduced destination visual idle" });
   const reduced = await evaluate(`(() => ({

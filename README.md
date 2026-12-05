@@ -1,4 +1,6 @@
-# 飞阅 (Fly View)
+# FLY view
+
+**FLY view 0.12.1 beta** includes touch selection, saved contextual meanings and exact returns to the original passage. The private library and scheduled lessons use Neon PostgreSQL. See the [mobile interaction and visual design notes](docs/mobile-reading-design.zh.md). See the [release history](CHANGELOG.md), [personal learning design](docs/fly-view-090.md) and [personal sync deployment](docs/personal-sync.md).
 
 [![CI](https://github.com/Felix-Zuo/six-sigma-study-app/actions/workflows/ci.yml/badge.svg)](https://github.com/Felix-Zuo/six-sigma-study-app/actions/workflows/ci.yml)
 
@@ -14,7 +16,7 @@ Release history is maintained in [CHANGELOG.md](CHANGELOG.md); implementation an
 
 | Metric | Current State |
 | --- | --- |
-| Release | `Beta 0.8.15` (`0.8.15-beta.0`, Android code `815`) |
+| Release | 0.12.1-beta (Android code 1201) |
 | Runtime books | 2 catalog books: full Six Sigma manual + original import-practice workbook |
 | Six Sigma content | 33 chapters, 449 aligned study pages, 174 reader sections |
 | Preserved assets | 475 figure/table/formula PNG runtime assets; EN/ZH image counts 476/476 |

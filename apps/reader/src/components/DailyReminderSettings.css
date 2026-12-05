@@ -1,0 +1,9 @@
+.daily-reminder-settings{padding:18px;border:1px solid var(--border,#deded7);border-radius:18px;background:var(--surface,#fff);color:var(--text,#20221f);margin-block:16px}
+.daily-reminder-heading{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.daily-reminder-heading h3{font-size:16px;margin:0 0 4px}.daily-reminder-heading p{font-size:12px;color:var(--text-muted,#666);margin:0}
+.daily-reminder-row{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:70px;border-top:1px solid var(--border,#deded7);cursor:pointer}
+.daily-reminder-row span{display:flex;flex-direction:column;gap:5px;min-width:0}.daily-reminder-row strong{font-size:14px;font-weight:600}.daily-reminder-row small{font-size:12px;color:var(--text-muted,#666)}
+.daily-reminder-row input{width:24px;height:24px;flex-shrink:0;accent-color:var(--accent,#4d6f55);margin:10px}
+.daily-reminder-notice{padding:12px;border-radius:12px;background:var(--surface-muted,#f2f4ef);margin:8px 0}.daily-reminder-notice p{display:flex;align-items:center;gap:7px;font-size:13px;line-height:1.6;margin:0}.daily-reminder-notice svg{flex-shrink:0}
+.daily-reminder-settings button{min-height:44px;border:1px solid var(--border,#deded7);border-radius:10px;background:var(--surface,#fff);color:inherit;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer}.daily-reminder-notice button{margin-top:8px}.daily-reminder-settings button:disabled{opacity:.55;cursor:wait}.daily-reminder-settings button:focus-visible,.daily-reminder-row input:focus-visible{outline:2px solid var(--accent,#4d6f55);outline-offset:3px}
+.daily-reminder-help{font-size:12px;line-height:1.75;color:var(--text-muted,#666);margin:12px 0 0}.daily-reminder-refresh{margin-top:12px}.daily-reminder-error{color:#a33129;font-size:13px;line-height:1.6;margin-top:10px}.daily-reminder-error button{margin-left:8px}

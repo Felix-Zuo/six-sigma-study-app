@@ -3,6 +3,8 @@ import { parseAiContextResult, sha256Hex, type AiContextResult } from "./context
 
 export const deepSeekModel = "deepseek-v4-flash";
 export const deepSeekPromptVersion = "context-correction-v1";
+export const deepSeekStudyPromptVersion = "study-assistance-v2";
+const browserRequestTimeoutMs = 60000;
 
 export type DeepSeekContextInput = {
   surface: string;
@@ -88,7 +90,8 @@ type NativeDeepSeekPlugin = {
   getApiKeyStatus(): Promise<{ configured: boolean }>;
   clearApiKey(): Promise<{ configured: boolean }>;
   testConnection(): Promise<{ ok: boolean; modelCount?: number }>;
-  performRequest(options: { requestJson: string }): Promise<{ responseJson: string; responseSha256: string }>;
+  cancelRequest(options: {requestId: string}): Promise<void>;
+  performRequest(options: { requestJson: string; requestId?: string }): Promise<{ responseJson: string; responseSha256: string }>;
 };
 
 const NativeDeepSeekAssistant = registerPlugin<NativeDeepSeekPlugin>("NativeDeepSeekAssistant");
@@ -409,19 +412,45 @@ function parseQuestionResult(value: unknown, input: DeepSeekQuestionInput): Ques
   };
 }
 
-async function browserRequest(body: unknown): Promise<{ responseJson: string; responseSha256: string }> {
+export async function readDeepSeekResponse(
+  endpoint: "https://api.deepseek.com/beta/chat/completions" | "https://api.deepseek.com/models",
+  init: RequestInit,
+  timeoutMs = browserRequestTimeoutMs
+): Promise<{ ok: boolean; status: number; text: string }> {
+  const controller = new AbortController();
+  const external = init.signal;
+  const cancel = () => controller.abort();
+  if (external?.aborted) cancel();
+  else external?.addEventListener("abort", cancel, { once: true });
+  const timeout = setTimeout(cancel, timeoutMs);
+  try {
+    const response = await fetch(endpoint, { ...init, signal: controller.signal, redirect: "error" });
+    // Keep the deadline active while reading the body, not just until headers.
+    return { ok: response.ok, status: response.status, text: await response.text() };
+  } catch (error) {
+    if (external?.aborted) throw new Error("已取消本次请求");
+    if (controller.signal.aborted) throw new Error("DeepSeek 请求超时，请检查网络后重试");
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    external?.removeEventListener("abort", cancel);
+  }
+}
+
+async function browserRequest(body: unknown, signal?: AbortSignal): Promise<{ responseJson: string; responseSha256: string }> {
   if (!browserSessionApiKey) {
     throw new Error("请先在“我的”中配置 DeepSeek API Key");
   }
-  const response = await fetch("https://api.deepseek.com/beta/chat/completions", {
+  const response = await readDeepSeekResponse("https://api.deepseek.com/beta/chat/completions", {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${browserSessionApiKey}`
     },
     body: JSON.stringify(body)
   });
-  const responseJson = await response.text();
+  const responseJson = response.text;
   if (!response.ok) {
     let detail = `HTTP ${response.status}`;
     try {
@@ -435,11 +464,17 @@ async function browserRequest(body: unknown): Promise<{ responseJson: string; re
   return { responseJson, responseSha256: await sha256Hex(responseJson) };
 }
 
-async function performRequest(body: unknown) {
+async function performRequest(body: unknown, signal?: AbortSignal) {
+  if (signal?.aborted) throw new Error("已取消本次请求");
   if (Capacitor.getPlatform() === "android") {
-    return NativeDeepSeekAssistant.performRequest({ requestJson: JSON.stringify(body) });
+    if (!signal) return NativeDeepSeekAssistant.performRequest({ requestJson: JSON.stringify(body) });
+    const requestId = crypto.randomUUID();
+    const pending = NativeDeepSeekAssistant.performRequest({ requestJson: JSON.stringify(body), requestId });
+    const cancel = () => { void NativeDeepSeekAssistant.cancelRequest({requestId}).catch(() => {}); };
+    signal.addEventListener("abort", cancel, {once: true});
+    try { return await pending; } finally { signal.removeEventListener("abort", cancel); }
   }
-  return browserRequest(body);
+  return browserRequest(body, signal);
 }
 
 export async function getDeepSeekKeyStatus(): Promise<DeepSeekKeyStatus> {
@@ -483,7 +518,7 @@ export async function testDeepSeekConnection(): Promise<void> {
   if (!browserSessionApiKey) {
     throw new Error("请先输入 API Key");
   }
-  const response = await fetch("https://api.deepseek.com/models", {
+  const response = await readDeepSeekResponse("https://api.deepseek.com/models", {
     headers: { Authorization: `Bearer ${browserSessionApiKey}` }
   });
   if (!response.ok) {
@@ -491,12 +526,12 @@ export async function testDeepSeekConnection(): Promise<void> {
   }
 }
 
-export async function analyzeContextWithDeepSeek(input: DeepSeekContextInput): Promise<DeepSeekAnalysis> {
+export async function analyzeContextWithDeepSeek(input: DeepSeekContextInput, signal?: AbortSignal): Promise<DeepSeekAnalysis> {
   const body = requestBody(input);
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const response = await performRequest(body);
+      const response = await performRequest(body, signal);
       return { ...parseResponse(response.responseJson, input), responseSha256: response.responseSha256 };
     } catch (error) {
       lastError = error;
@@ -512,12 +547,13 @@ export async function analyzeContextWithDeepSeek(input: DeepSeekContextInput): P
 async function runStudyRequest<T>(
   body: unknown,
   expectedTool: string,
-  parseResult: (value: unknown) => T
+  parseResult: (value: unknown) => T,
+  signal?: AbortSignal
 ): Promise<DeepSeekStudyAnalysis<T>> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const response = await performRequest(body);
+      const response = await performRequest(body, signal);
       const parsed = parseToolResponse(response.responseJson, expectedTool);
       return {
         result: parseResult(parsed.argumentsValue),
@@ -536,11 +572,24 @@ async function runStudyRequest<T>(
   throw new Error(errorMessage(lastError));
 }
 
-export function explainReadingWithDeepSeek(input: DeepSeekReadingInput): Promise<DeepSeekStudyAnalysis<ReadingAssistResult>> {
+/** Uses the same personal-key channel as the existing reading assistance. */
+export async function requestStudyAssistantTool<T>(
+  body: unknown,
+  expectedTool: "submit_study_chat",
+  parseResult: (value: unknown) => T
+): Promise<T> {
+  // Chat/collection requests are not retried automatically: a long user message
+  // should not be charged twice just because an output needs user correction.
+  const response = await performRequest(body);
+  return parseResult(parseToolResponse(response.responseJson, expectedTool).argumentsValue);
+}
+
+export function explainReadingWithDeepSeek(input: DeepSeekReadingInput, signal?: AbortSignal): Promise<DeepSeekStudyAnalysis<ReadingAssistResult>> {
   return runStudyRequest(
     readingRequestBody(input),
     "submit_reading_assist",
-    (value) => parseReadingResult(value, input)
+    (value) => parseReadingResult(value, input),
+    signal
   );
 }
 

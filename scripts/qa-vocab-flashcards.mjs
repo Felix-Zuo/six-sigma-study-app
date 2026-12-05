@@ -6,6 +6,7 @@ const study = fs.readFileSync("apps/reader/src/lib/vocabStudy.ts", "utf8");
 const scheduler = fs.readFileSync("apps/reader/src/lib/reviewScheduler.ts", "utf8");
 const readerPackage = JSON.parse(fs.readFileSync("apps/reader/package.json", "utf8"));
 
+const session = fs.readFileSync("apps/reader/src/lib/reviewSession.ts", "utf8");
 const checks = [
   ["flash review state", app.includes("flashReviewActive") && app.includes("flashReviewStage") && app.includes("flashSessionIds")],
   ["start review action", app.includes("开始今日学习") && app.includes("单词学习")],
@@ -16,7 +17,7 @@ const checks = [
   ["FSRS persisted state", store.includes("schedulerVersion") && store.includes("reviewCard") && store.includes("reviewHistory")],
   ["legacy review migration", store.includes("legacySnapshot") && store.includes("normalizeReviewCard")],
   ["question source vocabulary", store.includes("sourceQuestionId") && store.includes('sourceType: "manual" | "question"')],
-  ["daily completion only on first encounter", app.includes("if (isReinforcement)") && app.indexOf("recordDailyCompletion(1, flashSessionGoal || undefined)") > app.indexOf("if (isReinforcement)")],
+  ["daily completion only on first encounter", app.includes("if (!isReinforcement)") && app.indexOf("recordDailyReviewCompletion(stats, 1, now, flashSession.goal)") > app.indexOf("if (!isReinforcement)")],
   ["source metadata on card", app.includes("sourceDomain") && app.includes("sourceExamId")],
   ["context snapshot", store.includes("contextMeaning") && store.includes("sourceTranslation") && store.includes("exampleText")],
   ["dictionary meaning separated from context", store.includes("dictionaryMeaning") && app.includes("currentFlashDictionaryMeaning") && app.includes("flashDictionarySummary")],
@@ -25,8 +26,8 @@ const checks = [
   ["short marked example", app.includes("compactStudyExample") && app.includes("studyTargetTerm")],
   ["persisted AI supplement", store.includes("aiTranslation") && store.includes("aiExplanation") && app.includes("requestFlashAiSupplement")],
   ["independent session", app.includes("studySessionShell") && app.includes("hideNav: true")],
-  ["same-session reinforcement", app.includes("currentFlashIsReinforcement") && app.includes("flashSessionRequeues")],
-  ["interval previews", app.includes("previewTermReview") && app.includes("flashReviewPreviews?.remembered.intervalLabel")],
+  ["same-session reinforcement", app.includes("currentFlashIsReinforcement") && session.includes("requeues")],
+  ["interval previews", app.includes("previewTermReview") && app.includes("flashReviewPreviews[outcome].intervalLabel")],
   ["progressive answer details", app.includes('className="flashMoreDetails"') && app.includes("<summary>更多</summary>")],
   ["overlapping distractors rejected", app.includes("quizMeaningsOverlap(answer, candidate.value)")],
   ["stored translation guarded", store.includes("isReliableStudyTranslation") && app.includes("currentFlashContext")],
@@ -34,14 +35,13 @@ const checks = [
   ["session outcome summary", app.includes("flashSessionResultGrid") && app.includes("flashSessionOutcomes")],
   [
     "answer-stage memory rating",
-    app.includes('className="flashRatingDock"') && app.includes('className="flashRatingActions"') &&
-      app.includes('reviewSavedTerm(currentFlashTerm.id, "again")') &&
-      app.includes('reviewSavedTerm(currentFlashTerm.id, "fuzzy")') &&
-      app.includes('reviewSavedTerm(currentFlashTerm.id, "remembered")')
+    app.includes('className="flashRatingDock"') && app.includes('className={`flashRatingActions') &&
+      app.includes("reviewSavedTerm(currentFlashTerm.id, flashSession.pendingRating!)") &&
+      app.includes('className="primaryAction flashConfirmRating"')
   ],
   ["due-only daily queue", app.includes("studyScopeTerms") && app.includes("isTermDue(item, now)") && app.includes("plannedFlashCount")],
-  ["quiz reveal before scheduling", app.includes('setFlashReviewStage("answer")') && !app.includes('if (option === savedTermStudyMeaning(currentFlashTerm)) {\n                            reviewSavedTerm')],
-  ["reachable limited daily goal", app.includes("plannedDailyGoal") && app.includes("flashSessionGoal")]
+  ["quiz reveal before scheduling", app.includes('selection: option.value, stage: "answer"') && !app.includes('if (option === savedTermStudyMeaning(currentFlashTerm)) {\n                            reviewSavedTerm')],
+  ["reachable limited daily goal", app.includes("plannedDailyGoal") && app.includes("flashSession.goal")]
 ];
 
 const failed = checks.filter(([, ok]) => !ok);

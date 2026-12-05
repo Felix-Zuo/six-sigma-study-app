@@ -1,0 +1,52 @@
+.page-home .fly-masthead { border-color: var(--border); }
+.page-home .fv-daily-learning { color: var(--text); }
+.fv-daily-learning .issue { overflow: hidden; border: 1px solid var(--border); border-radius: 4px 13px 13px 4px; background: var(--surface); box-shadow: 0 2px 2px #47301e08; }
+.issue-cover { position: relative; isolation: isolate; touch-action: pan-y pinch-zoom; }
+.issue-frontis { display: grid; grid-template-columns: minmax(80px, 32%) 1fr; height: clamp(125px, 36vw, 196px); overflow: hidden; background: #ede3d3; color: #532e22; }
+.issue-frontis .issue-art { width: 100%; height: 100%; min-height: 0; display: block; object-fit: cover; object-position: center; animation: reveal-issue-image 360ms ease-out both; }
+.issue-dateline { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; min-width: 0; padding: 15px 8px 15px clamp(16px,4vw,27px); border-inline-end: 1px solid #6b493121; }
+.issue-dateline > span { font: 650 12px/1.4 system-ui,sans-serif; letter-spacing: .08em; }
+.issue-dateline time { display: flex; flex-direction: column; gap: 2px; }
+.issue-dateline b { font: 400 clamp(48px,12vw,68px)/.84 Spectral,Georgia,serif; letter-spacing: -.065em; }
+.issue-dateline small { font-size: 12px; font-weight: 600; }
+.issue-type { padding: clamp(18px,4.5vw,30px); animation: set-issue-type 240ms ease-out both; }
+.fv-daily-learning .issue h2 { color: var(--heading); max-width: 22em; font: 400 clamp(32px,8vw,54px)/1.03 Spectral,Georgia,'Songti SC',serif; letter-spacing: -.043em; margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
+.issue-colophon { display: flex; gap: 8px 12px; align-items: center; justify-content: space-between; margin-top: 17px; flex-wrap: wrap; }
+.issue-meta { color: var(--text-muted); line-height: 1.55; font-size: 12px; margin: 0; flex: 1 1 98px; overflow-wrap: anywhere; }
+.fv-daily-learning .issue button.issue-read { min-height: 44px; margin: 0; padding: 9px 14px; gap: 10px; border-radius: 24px; background: var(--accent); color: var(--accent-text); box-shadow: none; font-size: 13px; }
+.issue-read svg { transition: transform .16s ease-out; }
+.issue-read:active svg { transform: translateX(3px); }
+.issue-archive { display: flex; align-items: center; padding: 2px 6px 2px 16px; gap: 4px; color: var(--text-muted); }
+.issue-archive > span { font-size: 12px; font-weight: 600; }
+.issue-dots { margin: 0 auto 0 8px; display: flex; align-items: center; gap: 4px; }
+.issue-dots i { width: 4px; height: 4px; border-radius: 5px; background: var(--text-muted); opacity: .45; transition: width .2s; }
+.issue-dots i.is-current { width: 15px; opacity: 1; background: var(--accent); }
+.fv-daily-learning .issue-archive button { color: var(--heading); background: transparent; min-width: 44px; min-height: 44px; padding: 0; }
+.fv-daily-learning .issue-archive button:disabled { opacity: .3; cursor: default; }
+.fv-daily-learning .edition-desk { margin: 25px 0 15px; gap: 9px; }
+.edition-desk #desk-reading { margin-bottom: 7px; font-family: inherit; font-size: 21px; }
+.fv-study-desk.edition-desk .desk-row { background: transparent; border-radius: 0; color: var(--heading); padding: 12px 0; min-height: 70px; }
+.edition-desk .return-cover { position: relative; width: 35px; height: 48px; flex-shrink: 0; border-radius: 2px 5px 5px 2px; background: #eee3d4 url('/covers/cloth.webp') center/cover; box-shadow: inset 3px 0 0 #fff4, 2px 2px 0 var(--border); }
+.edition-desk .review-dial { width: 37px; height: 37px; flex: none; position: relative; display: grid; place-items: center; color: var(--accent); }
+.review-dial > svg:first-child { width: 100%; height: 100%; position: absolute; transform: rotate(-90deg); }
+.review-dial circle { stroke: var(--border); stroke-width: 2; fill: none; }
+.review-dial circle + circle { stroke: var(--accent); stroke-linecap: round; }
+.fv-daily-learning .edition-desk .desk-tools { display: flex; gap: 6px; }
+.fv-daily-learning .edition-desk .desk-tools button { background: var(--surface, transparent); border: 1px solid var(--border); color: var(--text); border-radius: 8px; min-height: 44px; padding: 7px 5px; }
+.page-home .fv-daily-learning-secondary { gap: 0; border-bottom: 1px solid var(--border); }
+.page-home :is(.fv-daily-learning-report,.fv-daily-learning-plan) { color: var(--text); background: transparent; border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: 13px 2px; }
+.page-home .fv-daily-learning-secondary strong { color: var(--heading); }
+.page-home .fv-daily-learning-secondary :is(p,span) { color: var(--text-muted); }
+.page-home .fv-daily-learning-secondary button { color: var(--accent); min-height: 44px; }
+.page-home .fv-daily-learning-secondary svg { color: var(--accent); }
+@media (min-width: 601px) {
+  .issue-frontis { grid-template-columns: 27% 1fr; }
+  .issue-dateline { padding: 22px 28px; }
+  .fv-daily-learning-secondary > :nth-child(2) { padding-left: 16px; }
+}
+@keyframes reveal-issue-image { from { opacity: .6; transform: scale(1.025); } to { opacity: 1; transform: none; } }
+@keyframes set-issue-type { from { opacity: .4; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .issue-art, .issue-type { animation: none; }
+  .issue-dots i, .issue-read svg { transition: none; }
+}

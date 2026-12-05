@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <meta name="referrer" content="no-referrer"/>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"/>
+  <title>FLY view · 云端通知</title>
+  <link rel="icon" href="/icons/icon.svg"/>
+  <link rel="stylesheet" href="/push.css"/>
+  <script src="/push-setup.js" defer></script>
+</head>
+<body><main>
+  <a class="brand" href="/">FLY view</a>
+  <section id="setup-view">
+    <p class="eyebrow">一次开启，及时查收</p>
+    <h1>让新内容<br/>来提醒你。</h1>
+    <p>由这个浏览器发送系统通知。消息只提示有新内容，不包含文章、笔记或个人资料正文。</p>
+    <button id="subscribe" type="button" disabled>允许云端通知</button>
+    <button id="test" class="secondary" type="button" hidden>发送一条测试通知</button>
+    <a id="complete-native" class="primary-link" href="flyview://updates" hidden>回应用完成切换</a>
+    <p id="complete-help" class="help" hidden>应用会验证登记成功，再关闭本机重复的材料到达提示；后台同步照常运行。晨读和日报保持原来的设置。</p>
+    <button id="unsubscribe" class="secondary" type="button" hidden>关闭这个浏览器的通知</button>
+    <p class="help">首次开启请在弹出的系统提示中选择“允许”。关闭此页面后仍可接收；网络、系统省电设置与浏览器权限会影响送达。</p>
+  </section>
+  <section id="arrival-view" hidden>
+    <p class="eyebrow">有新的学习内容</p>
+    <h1>留一点时间，<br/>读点新的。</h1>
+    <p>内容已经送到你的个人空间。打开应用即可同步查收，无需在浏览器重新配对。</p>
+    <a id="open-native" class="primary-link" href="flyview://updates">用 FLY view 打开</a>
+    <a id="open-web" class="secondary-link" href="/">在网页查收</a>
+  </section>
+  <p id="status" role="status" aria-live="polite">正在检查通知支持…</p>
+  <p id="error" role="alert" hidden></p>
+  <footer><a href="flyview://updates">返回 FLY view</a><span>仅在你允许后登记通知</span></footer>
+</main></body>
+</html>

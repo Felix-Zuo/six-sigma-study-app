@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.12.1-beta.0] - 2026-12-03
+
+- Preserve the exact selected occurrence after changing the reading language and immediately returning from review.
+- Automatically resend locally stored device snapshots for confirmed gaps in the migrated learning history.
+- Move personal learning, scheduled materials and delivery records to Neon PostgreSQL, with encrypted backups and a verified restore procedure.
+
+## [0.12.0-beta.0] - 2026-12-03
+
+- Introduced a warm editorial palette, four coordinated print illustrations, a dated cover spread and tactile study feedback.
+- Circle a passage or draw beneath words, expand to a sentence or paragraph, and save a quoted favorite that links to the original text.
+- Draw and tap continuous phrase marks across spaces and line breaks. Saved passages remain marked across reading sessions.
+- Add selected words or phrases directly to the vocabulary book. Reopening a word retrieves its saved AI meaning with the source context.
+- Import UTF-8 text and Markdown or paste an article, attach its whole translation and open it immediately.
+- Inspect translation provenance, revise a contextual meaning and compare on-demand explanations without silently aligning an entire translation to selected words.
+- Pause, resume or correct daily active recall. Confirmed ratings use the existing spaced-review scheduler and retain the card’s reading source.
+
+## [0.11.0-beta.0] - 2026-12-02
+
+- Browse saved morning editions from their illustrated covers and return to the latest reading position.
+- File personal materials by shelf and topic, with global search and direct access to contents.
+- Open article sections and textbook chapters from the contents panel. Personal reading positions track the passage within a page.
+- Keep the bottom navigation steady during page changes and retain in-flight study conversations across tabs.
+
+## [0.10.1-beta.0] - 2026-12-02
+
+- Updated report settings to explain missing records and automatic catch-up. Report revisions refresh silently after the first notification.
+- The browser notification enrollment page now starts independently of the reader’s offline library.
+
+## [0.10.0-beta.0] - 2026-12-02
+
+- Reworked the launcher, reading home, material library, reader and settings under the FLY view identity.
+- Added automatic background delivery, queued uploads, offline opening and content-ready notifications on Android.
+- Added scheduled private delivery at 07:30 and 16:30 Shanghai time. Article phrases open contextual study cards. The afternoon report distinguishes missing data from observed activity and updates when records arrive.
+
+## [0.9.2-beta.0] - 2026-12-02
+
+- Added dated morning readings, afternoon reports and a personal learning plan to the home screen.
+- Added opt-in Android reminders on Shanghai time with links to each day's material.
+- Added private daily summaries for reading exposure and vocabulary review, including sync coverage for interpreting missing activity.
+
+## [0.9.1-beta.0] - 2026-11-21
+
+- Tap an underlined expression in a personal lesson to read its meaning in that sentence, see when to use it and practise with a second bilingual example. Saved expressions retain this guidance in vocabulary review.
+- Browse personal materials by learning goal and topic, or search for a phrase and its Chinese meaning. System textbooks have a dedicated tab.
+- Chat collection and private sync now preserve sentence-specific expression cards, including during updates from older clients.
+
+## [0.9.0-beta.0] - 2026-11-16
+
+- Added personal articles, expressions and memos collected directly from the study chat or desktop publishing bridge, with existing bilingual reader and vocabulary integration.
+- Added explicit learning memory, persistent chat history, private authenticated material synchronization, conflict preservation, complete local backup/restore and native Android file export.
+- Rebuilt mobile home, navigation, collection, chat and reading controls with Radix dialogs, reduced-motion-aware transitions and a consistent visual system.
+- Added signed APK update checks, authenticated streaming download, SHA-256/size/signer/version verification and Android installation handoff.
+- Fixed cross-sentence correction reuse, silent persistence failures, single-language material loading, unsaved editor back handling and stale cache identities.
+- Updated vulnerable dependencies within their compatible release lines; added API, synchronization, storage, AI and updater regression coverage.
+
 All notable user-facing changes to Fly View (飞阅) are recorded here. The project follows patch-by-patch beta releases; detailed verification evidence remains in `PROJECT_STATE.md` and `docs/08-release-verification.md`.
 
 ## [0.8.15-beta.0] - 2026-07-17

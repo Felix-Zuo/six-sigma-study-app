@@ -1,3 +1,5 @@
+import { safePersist } from "./storageHealth";
+
 export type DailyStudyStats = {
   planVersion: number;
   day: string;
@@ -14,7 +16,6 @@ export type DailyStudyStats = {
 const storageKey = "six-sigma-study:daily-streak:v1";
 const currentPlanVersion = 2;
 const defaultBaseGoal = 20;
-const maxCatchUpExtra = 12;
 const dayMs = 24 * 60 * 60 * 1000;
 
 function localDayKey(date = new Date()): string {
@@ -50,8 +51,7 @@ export function normalizeDailyStats(input: Partial<DailyStudyStats> | null | und
   const lastCheckInDate = typeof input?.lastCheckInDate === "string" ? input.lastCheckInDate : undefined;
   const daysSinceCheckIn = dayDiff(lastCheckInDate, today);
   const missedDays = Math.max(0, daysSinceCheckIn - 1);
-  const catchUpExtra = Math.min(maxCatchUpExtra, missedDays * 2);
-  const calculatedGoal = baseGoal + catchUpExtra;
+  const calculatedGoal = baseGoal;
   const isToday = storedDay === today;
   const checkedInToday = lastCheckInDate === today;
   const storedGoal = migratingLegacyEightWordPlan ? calculatedGoal : toSafeNumber(input?.goal, calculatedGoal);
@@ -64,7 +64,7 @@ export function normalizeDailyStats(input: Partial<DailyStudyStats> | null | und
     day: today,
     baseGoal,
     goal,
-    completed: isToday ? Math.min(toSafeNumber(input?.completed, 0), goal) : 0,
+    completed: isToday ? toSafeNumber(input?.completed, 0) : 0,
     streak: missedDays > 0 && !checkedInToday ? 0 : toSafeNumber(input?.streak, 0),
     missedDays,
     checkedInToday,
@@ -79,13 +79,12 @@ export function updateDailyBaseGoal(
   now = new Date()
 ): DailyStudyStats {
   const current = normalizeDailyStats(stats, now);
-  const baseGoal = Math.max(10, Math.min(40, Math.round(requestedGoal / 10) * 10));
-  const catchUpExtra = Math.min(maxCatchUpExtra, current.missedDays * 2);
+  const baseGoal = Math.max(5, Math.min(40, Math.round(requestedGoal / 5) * 5));
   return normalizeDailyStats({
     ...current,
     planVersion: currentPlanVersion,
     baseGoal,
-    goal: baseGoal + catchUpExtra
+    goal: baseGoal
   }, now);
 }
 
@@ -106,12 +105,10 @@ export function loadDailyStats(now = new Date()): DailyStudyStats {
   }
 }
 
-export function persistDailyStats(stats: DailyStudyStats): void {
-  try {
+export function persistDailyStats(stats: DailyStudyStats): boolean {
+  return safePersist(() => {
     window.localStorage.setItem(storageKey, JSON.stringify(stats));
-  } catch {
-    // Offline study remains usable if private browsing blocks storage.
-  }
+  }, "今日学习记录保存失败，完成数量尚未保存。请备份后重试。");
 }
 
 export function recordDailyReviewCompletion(
@@ -124,7 +121,7 @@ export function recordDailyReviewCompletion(
   const targetGoal = typeof sessionGoal === "number" && Number.isFinite(sessionGoal)
     ? Math.max(1, Math.min(current.goal, Math.round(sessionGoal)))
     : current.goal;
-  const completed = Math.min(targetGoal, current.completed + Math.max(1, count));
+  const completed = current.completed + Math.max(1, count);
   if (completed < targetGoal || current.checkedInToday) {
     return {
       ...current,
