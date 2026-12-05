@@ -1,0 +1,188 @@
+/* Keep the dock independent of the changing page. Its track follows the same
+   five columns and safe-area padding as the navigation buttons. */
+.appShell.appFrame .mainNav {
+  isolation: isolate;
+  gap: 0;
+  padding-block: 2px calc(3px + env(safe-area-inset-bottom));
+  padding-inline: calc(8px + env(safe-area-inset-left)) calc(8px + env(safe-area-inset-right));
+  overflow: visible;
+}
+.mainNavTrack {
+  position: absolute;
+  inset: 7px calc(8px + env(safe-area-inset-right)) auto calc(8px + env(safe-area-inset-left));
+  height: 29px;
+  pointer-events: none;
+}
+.mainNavTrack > span {
+  display: grid;
+  width: 20%;
+  height: 100%;
+  place-items: center;
+  transition: transform 300ms cubic-bezier(.22, 1, .36, 1);
+}
+.mainNavTrack > span::before {
+  content: "";
+  height: 100%;
+  width: min(45px, 78%);
+  border-radius: 13px;
+  background: var(--accent-soft);
+}
+.appShell.appFrame .mainNavItem {
+  min-height: 57px;
+  padding: 8px 2px 6px;
+  gap: 3px;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.appShell.appFrame .mainNavItem::before { display: none; }
+.appShell.appFrame .mainNavItem svg {
+  transition: transform 170ms ease, stroke-width 170ms ease;
+}
+.appShell.appFrame .mainNavItem.active svg { stroke-width: 2.2; }
+.appShell.appFrame .mainNavItem:active svg { transform: translateY(1px) scale(.91); }
+.appShell.appFrame .mainNavItem:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 10px;
+}
+html[data-transition-kind="navigation"] .appShell { overflow-x: clip; }
+
+.appFrame.page-chat {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: calc(69px + env(safe-area-inset-bottom));
+}
+.appFrame.page-chat > .appPageHeader { flex: none; }
+.appFrame.page-chat .appPageContent, .appFrame.page-chat .fv-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.appFrame.page-chat .fv-chat { gap: 8px; position: relative; }
+.appFrame.page-chat .fv-chat-context { justify-content: space-between; flex-shrink: 0; }
+.appFrame.page-chat .fv-chat-settings {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 44px; background: transparent; border: 0; padding: 4px;
+  color: var(--accent-strong); font-size: 13px;
+}
+.appFrame.page-chat .fv-chat-messages {
+  min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 14px;
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px 3px 10px;
+}
+.appFrame.page-chat .fv-chat-messages > * { flex-shrink: 0; }
+.appFrame.page-chat .fv-message { align-self: flex-start; max-width: min(94%, 72ch); }
+.appFrame.page-chat .fv-message-user { align-self: flex-end; }
+.appFrame.page-chat .fv-prompt-grid button { min-height: 44px; }
+.appFrame.page-chat .fv-composer {
+  position: static; flex: none; padding: 8px 10px; border-radius: 16px;
+  box-shadow: 0 3px 14px color-mix(in srgb, var(--heading) 6%, transparent);
+}
+.appFrame.page-chat .fv-composer:focus-within { border-color: var(--accent); }
+.appFrame.page-chat .fv-composer textarea {
+  display: block; min-height: 52px; max-height: 17dvh; resize: none; padding: 5px 3px; line-height: 1.5;
+}
+.appFrame.page-chat .fv-compose-modes { gap: 4px; }
+.appFrame.page-chat .fv-compose-modes button { min-height: 44px; }
+.appFrame.page-chat .fv-latest-message {
+  align-self: center; border: 1px solid var(--border); min-height: 44px; padding: 5px 16px;
+  border-radius: 22px; color: var(--accent-strong); background: var(--surface); font-size: 13px;
+}
+.appFrame.page-chat .fv-error { line-height: 1.5; }
+.appFrame .fv-return-chat {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px;
+  background: transparent; border: 0; padding: 4px; color: var(--accent-strong);
+}
+@media (max-height: 540px) {
+  .appFrame.page-chat { padding-top: calc(4px + env(safe-area-inset-top)); }
+  .appFrame.page-chat > .appPageHeader { display: none; }
+  .appFrame.page-chat .fv-chat { gap: 3px; }
+  .appFrame.page-chat .fv-composer textarea { min-height: 36px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mainNavTrack > span, .appShell.appFrame .mainNavItem,
+  .appShell.appFrame .mainNavItem svg { transition: none; }
+  .appShell.appFrame .mainNavItem:active,
+  .appShell.appFrame .mainNavItem:active svg { transform: none; }
+}
+
+.appFrame:is(.page-chat, .page-vocab) {
+  --desk-ink: #794733;
+  --desk-paper: #f6f1e8;
+  --desk-line: #d9cebe;
+  --desk-cream: #fbf7f0;
+}
+.appFrame[data-theme="dark"]:is(.page-chat, .page-vocab) {
+  --desk-ink: #efb79b;
+  --desk-paper: #312b26;
+  --desk-line: #594c42;
+  --desk-cream: #292521;
+}
+.appFrame.page-chat .fv-chat-context { color: var(--text-muted); padding: 1px 3px; }
+.appFrame.page-chat .fv-chat-context strong { font-size: 12px; font-weight: 550; }
+.appFrame.page-chat .fv-chat-settings { color: var(--desk-ink); }
+.appFrame.page-chat .fv-chat-messages { gap: 18px; padding-inline: 2px; }
+.appFrame.page-chat .fv-chat-welcome { margin: auto 0; padding: 12px 6px; }
+.appFrame.page-chat .fv-chat-welcome h2 { font: 600 clamp(25px, 7vw, 36px)/1.35 Spectral, 'Songti SC', 'Noto Serif CJK SC', serif; letter-spacing: -.04em; }
+.appFrame.page-chat .fv-prompt-grid { display: flex; flex-direction: column; gap: 0; margin-top: 20px; }
+.appFrame.page-chat .fv-prompt-grid button { color: var(--text); background: none; border: 0; border-bottom: 1px solid var(--desk-line); border-radius: 0; padding: 10px 0; font-size: 14px; }
+.appFrame.page-chat .fv-prompt-grid svg { color: var(--desk-ink); }
+.appFrame.page-chat .fv-message { width: fit-content; max-width: min(88%, 65ch); overflow-wrap: anywhere; }
+.appFrame.page-chat .fv-message-user { padding: 9px 14px 12px; background: var(--desk-paper); border-color: transparent; border-radius: 16px 16px 3px 16px; }
+.appFrame.page-chat .fv-message-assistant { padding: 1px 5px 2px; background: transparent; border: 0; }
+.fv-message-byline { display: flex; align-items: baseline; gap: 8px; }
+.fv-message-byline small { color: var(--desk-ink); font-size: 11px; font-weight: 600; letter-spacing: 0; }
+.fv-message-byline time { color: var(--text-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.appFrame.page-chat .fv-message p { color: var(--text); font-size: 15px; line-height: 1.65; margin: 4px 0 0; }
+.appFrame.page-chat .fv-message-save { margin: 1px 0 0; min-height: 44px; padding: 3px 0; font-size: 12px; color: var(--desk-ink); border: 0; background: none; }
+.appFrame.page-chat .fv-filed-receipt { display: grid; gap: 9px; padding: 14px 16px 8px; background: var(--desk-cream); border: 1px solid var(--desk-line); border-inline-start: 3px solid var(--desk-ink); border-radius: 3px 12px 12px 3px; box-shadow: 0 2px 5px #3123130b; }
+.appFrame .fv-filed-receipt .fv-receipt-heading { display: flex; align-items: center; gap: 9px; margin: 0; color: var(--desk-ink); }
+.appFrame .fv-filed-receipt .fv-receipt-heading > span:last-child { color: var(--desk-ink); font-size: 12px; line-height: 1.5; }
+.appFrame .fv-filed-receipt > strong { margin: 0; color: var(--heading); font: 600 21px/1.23 Spectral, 'Songti SC', Georgia, serif; overflow-wrap: anywhere; }
+.fv-filed-receipt .fv-filing-pocket { position: relative; display: inline-block; width: 22px; height: 23px; flex: 0 0 22px; }
+.fv-filing-pocket > i { position: absolute; left: 5px; bottom: 4px; width: 13px; height: 17px; border: 1.5px solid var(--desk-ink); border-radius: 1px; background: var(--desk-cream); }
+.fv-filing-pocket > i::before { content: ''; position: absolute; left: 2px; right: 2px; top: 4px; height: 1px; background: var(--desk-ink); }
+.fv-filing-pocket::after { content: ''; position: absolute; inset: auto 1px 1px; height: 9px; border-radius: 1px 1px 3px 3px; background: var(--desk-ink); }
+.appFrame .fv-filed-receipt .fv-receipt-actions { display: flex; flex-wrap: wrap; gap: 6px 18px; border-top: 1px solid var(--desk-line); margin: 2px 0 0; }
+.appFrame .fv-filed-receipt .fv-receipt-actions button { min-height: 44px; padding: 5px 0; font-size: 13px; color: var(--desk-ink); background: none; border: 0; }
+.appFrame.page-chat .fv-composer { border: 1px solid var(--desk-line); border-radius: 16px; background: var(--desk-cream); padding: 0 12px 8px; box-shadow: 0 2px 10px #3326150a; }
+.appFrame.page-chat .fv-composer:focus-within { border-color: var(--desk-ink); }
+.appFrame.page-chat .fv-compose-modes { display: flex; gap: 15px; border-bottom: 1px solid var(--desk-line); }
+.appFrame.page-chat .fv-compose-modes button { position: relative; gap: 5px; font-size: 13px; border: 0; color: var(--text-muted); background: transparent; padding: 6px 0; border-radius: 0; }
+.appFrame.page-chat .fv-compose-modes button[aria-pressed="true"] { background: transparent; color: var(--desk-ink); font-weight: 650; }
+.fv-compose-indicator { pointer-events: none; position: absolute; bottom: -1px; height: 2px; inset-inline: 0; border-radius: 2px; background: var(--desk-ink); }
+.appFrame.page-chat .fv-composer textarea { color: var(--text); background: transparent; min-height: 55px; padding: 9px 0 6px; }
+.appFrame.page-chat .fv-compose-bottom > button:first-child { color: var(--desk-ink); min-height: 44px; }
+.appFrame.page-chat .fv-compose-bottom > button:first-child:disabled { color: var(--text-muted); }
+.appFrame.page-chat .fv-compose-bottom .fv-send { border-radius: 9px; background: var(--desk-ink); color: var(--desk-cream); padding-inline: 14px; }
+.appFrame.page-chat .fv-compose-bottom .fv-send:disabled { background: var(--desk-paper); color: var(--text-muted); opacity: 1; }
+@media(max-height:560px) {
+  .appFrame.page-chat .fv-chat-welcome { padding-top: 4px; }
+  .appFrame.page-chat .fv-composer textarea { min-height: 36px; }
+}
+
+.appFrame.page-vocab .vocabPlanHero { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 12px; padding: 19px 18px 16px; color: var(--heading); background: var(--desk-cream); border: 1px solid var(--desk-line); border-radius: 5px 14px 14px 5px; border-left: 3px solid var(--desk-ink); }
+.appFrame.page-vocab .vocabPlanHero h2 { color: var(--text); font-size: 15px; font-weight: 550; }
+.appFrame.page-vocab .vocabPlanHero h2 strong { margin-right: 1px; color: var(--heading); font: 600 46px/.97 Spectral, Georgia, serif; letter-spacing: -.055em; }
+.appFrame.page-vocab .vocabPlanHero p { color: var(--text-muted); font-size: 13px; margin-top: 6px; }
+.appFrame.page-vocab .vocabPlanHero .dailyGoalControl { margin-top: 7px; color: var(--text-muted); }
+.appFrame.page-vocab .vocabPlanHero .dailyGoalControl select { min-height: 38px; background: var(--desk-paper); border-color: var(--desk-line); }
+.appFrame.page-vocab .planProgressRing { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; position: relative; padding-bottom: 9px; width: auto; min-width: 74px; height: auto; border: 0; border-radius: 0; background: none; }
+.appFrame.page-vocab .planProgressRing::after { content: ''; position: absolute; inset: auto 0 0; width: auto; height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--desk-ink) var(--progress), var(--desk-line) var(--progress)); }
+.plan-progress-label { color: var(--text-muted); font-size: 12px; }
+.appFrame.page-vocab .planProgressRing strong { color: var(--desk-ink); font: 600 30px/1.25 Spectral, Georgia, serif; }
+.planProgressRing strong small { font: 500 14px/1.2 system-ui, sans-serif; color: var(--text-muted); }
+.appFrame.page-vocab .vocabSourceSummary { border-color: var(--desk-line); border-radius: 8px; }
+.appFrame.page-vocab .vocabStartButton { border: 0; background: var(--desk-ink); color: var(--desk-cream); }
+.appFrame.page-vocab .vocabStartButton:disabled { background: var(--desk-paper); color: var(--text-muted); opacity: 1; }
+.page-vocab .flashReviewPanel .flashCard { border-color: var(--desk-line); background: var(--desk-cream); border-radius: 6px 14px 14px 6px; }
+.page-vocab .flashReviewPanel .flashCard h2 { font-family: Spectral, Georgia, serif; color: var(--heading); letter-spacing: -.035em; }
+.page-vocab .flashCard--answer { animation: flash-answer-entry 210ms ease-out both; }
+@keyframes flash-answer-entry { from { opacity: .64; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion:reduce) {
+  .page-vocab .flashCard--answer, .appFrame.page-chat .fv-thinking span { animation: none; }
+}

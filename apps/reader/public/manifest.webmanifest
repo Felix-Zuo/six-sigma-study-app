@@ -1,12 +1,12 @@
 {
-  "name": "飞阅 · Fly View",
-  "short_name": "飞阅",
+  "name": "FLY view",
+  "short_name": "FLY view",
   "description": "面向多教材的双语阅读、词汇复习与题目训练工具。",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f6f4ef",
-  "theme_color": "#174f45",
+  "background_color": "#f8f5ef",
+  "theme_color": "#91432f",
   "orientation": "portrait",
   "icons": [
     {

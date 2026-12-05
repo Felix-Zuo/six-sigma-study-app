@@ -113,10 +113,11 @@ async function main() {
     location.reload();
   })()`);
   await waitFor("main navigation", () => evaluate(`Boolean(document.querySelector(".mainNav"))`));
-  await evaluate(`Array.from(document.querySelectorAll(".mainNavItem")).find((item) => item.textContent.includes("单词"))?.click()`);
+  await evaluate(`Array.from(document.querySelectorAll(".mainNavItem")).find((item) => item.textContent.includes("复习"))?.click()`);
   await waitFor("vocab plan", () => evaluate(`Boolean(document.querySelector(".vocabStartButton:not(:disabled)"))`));
   await evaluate(`document.querySelector(".vocabStartButton")?.click()`);
   await waitFor("constant quiz", () => evaluate(`document.querySelector(".flashCard h2")?.textContent?.trim() === "constant" && Boolean(document.querySelector(".flashQuiz"))`));
+  await evaluate(`document.querySelector(".flashOptionHint").click()`);
   await evaluate(`Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)"))
     .find((item) => item.textContent.includes("常数"))?.click()`);
   await waitFor("constant answer", () => evaluate(`Boolean(document.querySelector(".flashAnswer"))`));
@@ -129,8 +130,10 @@ async function main() {
   }))()`);
   const flashShot = await capture("01-constant-rich-answer");
 
-  await evaluate(`document.querySelector(".flashRatingActions .primaryAction")?.click()`);
+  await evaluate(`document.querySelector(".flashRatingActions button:last-child").click()`);
+  await evaluate(`document.querySelector(".flashConfirmRating").click()`);
   await waitFor("equation quiz", () => evaluate(`document.querySelector(".flashCard h2")?.textContent?.trim() === "equation" && Boolean(document.querySelector(".flashQuiz"))`));
+  await evaluate(`document.querySelector(".flashOptionHint").click()`);
   await evaluate(`Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)"))
     .find((item) => item.textContent.includes("等式") || item.textContent.includes("方程式"))?.click()`);
   await waitFor("equation answer", () => evaluate(`Boolean(document.querySelector(".flashAnswer"))`));

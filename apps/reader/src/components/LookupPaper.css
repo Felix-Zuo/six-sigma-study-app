@@ -1,0 +1,61 @@
+/* Treat a lookup like a dictionary entry with a margin and running text. */
+.appShell :is(.lookup-paper,.passage-actions) {
+  --surface: #fffcf6; --surface-warm: #f3ebdf; --surface-muted: #eee8de;
+  --heading: #312a24; --text: #443a32; --text-muted: #6e6054;
+  --border: #e2d8c9; --border-strong: #b9aa99;
+  --accent: #ad4b32; --accent-strong: #983d27; --accent-soft: #f8e8dc;
+}
+.appShell[data-theme="dark"] :is(.lookup-paper,.passage-actions) {
+  --surface: #28251f; --surface-warm: #373129; --surface-muted: #3a342d;
+  --heading: #f5eee3; --text: #e7dacb; --text-muted: #c2b4a4;
+  --border: #4d443a; --border-strong: #726352;
+  --accent: #edaa87; --accent-strong: #f3bc9d; --accent-soft: #473329;
+}
+.appShell .lookup-paper.bottomSheet {
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-bottom: 0; border-radius: 20px 20px 0 0;
+}
+.appShell .lookup-paper .sheetChrome { background: var(--surface); }
+.appShell .lookup-paper .sheetHeader { align-items: flex-start; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+.appShell .lookup-paper .sheetHeader .eyebrow { color: var(--accent-strong); font: 650 12px/1.4 system-ui,sans-serif; letter-spacing: .02em; }
+.appShell .lookup-paper .sheetHeader h2 { margin-top: 3px; color: var(--heading); font: 600 clamp(30px,6vw,46px)/1.07 Spectral,Georgia,serif; letter-spacing: -.045em; text-transform: none; overflow-wrap: anywhere; }
+.appShell .lookup-paper .sheetHeaderActions { display: flex; align-items: center; flex-shrink: 0; gap: 2px; }
+.appShell .lookup-paper .sheetHeaderActions button,
+.appShell .lookup-paper .pronounceIconButton {
+  display: inline-flex; justify-content: center; align-items: center; min-width: 44px; min-height: 44px;
+  padding: 4px 7px; border: 0; border-radius: 8px; box-shadow: none; background: transparent;
+  color: var(--text-muted); font: 500 14px/1.3 system-ui;
+}
+.appShell .lookup-paper .sheetHeaderActions .saveButton { background: var(--accent-soft); color: var(--accent-strong); }
+.appShell .lookup-paper .dictionaryCard {
+  display: block; padding: 9px 0 16px; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+}
+.lookup-paper .dictionaryTitleRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.appShell .lookup-paper .dictionaryTitleRow > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; }
+.appShell .lookup-paper .dictionaryTitleRow > div > span { color: var(--text-muted); font: 600 12px/1.4 system-ui; }
+.lookup-paper .dictionaryMetaLine { margin: 0; gap: 6px; }
+.appShell .lookup-paper .dictionaryMetaLine :is(.phonetic,.partOfSpeech) { color: var(--text-muted); background: transparent; border: 0; padding: 0; font-size: 13px; }
+.appShell .lookup-paper .dictionaryTranslation { margin: 0; color: var(--heading); font: 600 clamp(20px,4.5vw,25px)/1.45 system-ui,sans-serif; overflow-wrap: anywhere; }
+.lookup-paper .lexical-structure, .lookup-paper .englishDefinition { margin-top: 9px; }
+.lookup-paper .lexical-structure summary, .lookup-paper .englishDefinition summary { cursor: pointer; color: var(--text-muted); font-size: 13px; padding: 8px 0; }
+.appShell .lookup-paper :is(.fv-phrase-context,.fv-phrase-usage,.contextMeaningCard,.exampleBox) {
+  background: transparent; color: var(--text); border: 0; border-top: 1px solid var(--border); border-radius: 0; box-shadow: none; padding: 15px 0 16px; margin: 0;
+}
+.appShell .lookup-paper :is(.fv-phrase-context h3,.fv-phrase-usage h3,.contextMeaningCard > span,.exampleBox > strong) { color: var(--accent-strong); font: 610 13px/1.45 system-ui,sans-serif; margin: 0 0 7px; }
+.appShell .lookup-paper .fv-phrase-context blockquote, .appShell .lookup-paper .exampleBox p[lang="en"] {
+  border: 0; border-inline-start: 2px solid var(--accent); margin: 12px 0 0; padding: 0 0 0 12px;
+  color: var(--heading); font: 400 21px/1.35 Spectral,Georgia,serif; overflow-wrap: anywhere;
+}
+.lookup-paper .fv-phrase-usage .fv-phrase-transfer { padding: 13px 12px; background: var(--surface-warm); border-radius: 6px; }
+.lookup-paper .fv-phrase-transfer p[lang="en"] { font: 400 20px/1.38 Spectral,Georgia,serif; color: var(--heading); }
+.appShell .lookup-paper .fv-phrase-transfer button { background: transparent; color: var(--accent-strong); }
+.lookup-paper .sheetScrollBody { scrollbar-color: var(--border-strong) transparent; }
+.lookup-source-note {font-size:.875rem;line-height:1.6;color:var(--text-muted)}
+.meaning-edit-link,.supplied-translation button,.meaning-editor button {color:var(--ink,var(--text));background:var(--surface-muted);border:1px solid var(--border);border-radius:8px;min-height:36px;padding:4px 10px;font:inherit;cursor:pointer}
+.meaning-editor {margin-block:10px;display:grid;gap:8px}
+.meaning-editor label,.meaning-editor textarea {display:block;width:100%}
+.meaning-editor textarea {margin-top:4px;min-height:80px;padding:8px;font:inherit;color:inherit;background:var(--surface);border:1px solid var(--border);border-radius:6px}
+.meaning-editor>div {display:flex;flex-wrap:wrap;gap:6px}
+.supplied-translation {margin-block:12px;display:grid;gap:10px}
+.supplied-translation>div>span {font-size:.8rem;color:var(--text-muted)}
+.supplied-translation>div>p {margin:.3em 0;white-space:pre-line;line-height:1.7}

@@ -28,6 +28,7 @@ android/keystore.properties
 android/local.properties
 
 # Generated content and large source files
+server/private-release/
 private-question-bank/
 apps/reader/public/content/private/
 *.private.json
@@ -65,3 +66,7 @@ content/processed/*
 Thumbs.db
 .idea/
 .vscode/
+
+# Deployment metadata and private local service configuration
+.vercel/
+.release-stage/

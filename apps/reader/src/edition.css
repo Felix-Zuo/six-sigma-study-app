@@ -1,0 +1,143 @@
+/* The paper and ink palette also applies to the reader, native overlays and dark mode. */
+@font-face {
+  font-family: Spectral;
+  src: url('/fonts/Spectral-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Spectral;
+  src: url('/fonts/Spectral-SemiBold.ttf') format('truetype');
+  font-weight: 600;
+  font-display: swap;
+}
+:root, body, .appShell[data-theme], .appShell.appFrame[data-theme] {
+  --app-bg: #f8f5ef;
+  --chrome-bg: #f8f5ef;
+  --surface: #fffdf8;
+  --surface-muted: #f1ece2;
+  --surface-soft: #f5e7d8;
+  --surface-warm: #eee6d8;
+  --border: #dcd4c7;
+  --border-strong: #a69b8d;
+  --text: #332d29;
+  --text-muted: #655b52;
+  --heading: #292421;
+  --heading-soft: #51463d;
+  --accent: #98452f;
+  --accent-strong: #783622;
+  --accent-soft: #f0dece;
+  --accent-text: #fffdf8;
+  --page-accent: var(--accent);
+  --page-accent-strong: var(--accent-strong);
+  --page-accent-soft: var(--accent-soft);
+  --page-note: var(--accent);
+  color: var(--text);
+  background-color: var(--app-bg);
+}
+body:has(.appShell[data-theme="dark"]), .appShell[data-theme="dark"], .appShell.appFrame[data-theme="dark"] {
+  color-scheme: dark;
+  --app-bg: #201e1b;
+  --chrome-bg: #24211e;
+  --surface: #282521;
+  --surface-muted: #34302a;
+  --surface-soft: #3b2e25;
+  --surface-warm: #342d24;
+  --border: #4a4238;
+  --border-strong: #877a69;
+  --text: #eee6da;
+  --text-muted: #c8bcad;
+  --heading: #faf1e5;
+  --heading-soft: #ddd1c0;
+  --accent: #e8ab8f;
+  --accent-strong: #f5c3a8;
+  --accent-soft: #493327;
+  --accent-text: #302017;
+}
+.appShell.appFrame {
+  max-width: 820px;
+  padding: calc(20px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) calc(96px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.appShell.appFrame .appPageHeader { padding: 3px 0 19px; border-bottom: 1px solid var(--border); }
+.appShell.appFrame .appPageHeader h1 { font-size: clamp(28px, 6vw, 36px); line-height: 1.25; font-weight: 680; letter-spacing: -.045em; margin: 10px 0 0; }
+.appShell.appFrame .appPageHeader p { color: var(--text-muted); font-size: 14px; }
+.fly-wordmark-small { display: inline-flex; align-items: center; gap: 7px; color: var(--heading); font: 600 17px/1 Spectral, Georgia, serif; }
+.fly-wordmark-small img { width: 23px; height: 23px; border-radius: 5px; }
+.fly-masthead { display: flex; align-items: center; justify-content: space-between; min-width: 0; padding: 0 0 15px; border-bottom: 1px solid var(--heading); }
+.fly-masthead h1 { display: flex; align-items: center; gap: 11px; margin: 0; color: var(--heading); font: 600 clamp(33px, 6vw, 41px)/1 Spectral, Georgia, serif; letter-spacing: -.055em; }
+.fly-masthead h1 img { border-radius: 9px; }
+.fly-masthead i { font-weight: 400; }
+.masthead-library { display: grid; place-items: center; height: 46px; width: 46px; color: var(--heading); border: 0; border-radius: 50%; background: transparent; }
+.appShell.appFrame .appPageContent { gap: 19px; }
+.appShell.appFrame .mainNav { background: var(--chrome-bg); border-top: 1px solid var(--border); border-radius: 0; box-shadow: none; max-width: 820px; }
+.appShell.appFrame .mainNavItem { min-height: 53px; border: 0; background: transparent; border-radius: 0; color: var(--text-muted); gap: 4px; position: relative; }
+.appShell.appFrame .mainNavItem strong { font-size: 11px; }
+.appShell.appFrame .mainNavItem svg { stroke-width: 1.75; }
+.appShell.appFrame .mainNavItem.active { background: transparent; color: var(--accent); }
+.appShell.appFrame .mainNavItem.active::before { content: ""; position: absolute; top: -4px; left: calc(50% - 12px); width: 24px; height: 2px; background: var(--accent); }
+.fv-study-desk { display: grid; gap: 24px; padding: 1px 0 0; }
+.fv-study-desk h2 { margin: 0; color: var(--heading); font-size: 20px; font-weight: 650; letter-spacing: -.035em; }
+.fv-study-desk .desk-row { display: flex; align-items: center; gap: 15px; background: transparent; color: var(--text); width: 100%; padding: 16px 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; text-align: left; }
+.desk-row > svg { flex-shrink: 0; width: 20px; color: var(--accent); }
+.desk-row > span:nth-child(2) { display: grid; gap: 5px; flex: 1; min-width: 0; }
+.fv-study-desk .desk-row small { font-size: 12px; color: var(--text-muted); }
+.fv-study-desk .desk-row strong { font-size: 15px; font-weight: 600; color: var(--heading); overflow-wrap: anywhere; }
+.desk-count { font-size: 13px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.desk-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.desk-tools button { display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1; min-height: 44px; border: 0; background: transparent; color: var(--text); font-size: 13px; }
+.desk-tools svg { width: 16px; }
+.appFrame .fv-primary, .appFrame .fv-send, .appFrame .primaryAction { border-radius: 8px; min-height: 46px; font-size: 14px; background: var(--accent); color: var(--accent-text); }
+.appShell.appFrame.page-settings .appPageContent { gap: 0; }
+.appFrame.page-settings :is(.fv-settings-card,.settingsPanel,.daily-reminder-settings,.update-center) { margin: 0; padding: 20px 0; border: 0; border-bottom: 1px solid var(--border); background: transparent; border-radius: 0; box-shadow: none; }
+.appFrame.page-settings :is(.fv-settings-card,.settingsPanel,.daily-reminder-settings,.update-center) :is(h2,h3) { color: var(--heading); }
+.appFrame.page-settings :is(.fv-settings-card,.settingsPanel) :is(p,label) { font-size: 14px; line-height: 1.65; }
+.appFrame.page-settings h2 { font-size: 18px; }
+.fly-settings-disclosure { border-bottom: 1px solid var(--border); }
+.fly-settings-disclosure > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 61px; color: var(--heading); font-size: 16px; font-weight: 600; }
+.fly-settings-disclosure > summary::after { content: "+"; font: 22px/1 system-ui; color: var(--text-muted); }
+.fly-settings-disclosure[open] > summary::after { content: "−"; }
+.fly-settings-disclosure > summary::-webkit-details-marker { display: none; }
+.appFrame .fly-settings-disclosure > :is(.fv-settings-card,.settingsPanel) { border: 0; padding-top: 4px; }
+.appFrame .fv-chat-context { padding-bottom: 0; border: none; }
+.appFrame .fv-chat-welcome { padding: 7px 0 12px; }
+.appFrame .fv-chat-welcome h2 { font-size: 24px; margin: 0 0 8px; color: var(--heading); }
+.appFrame .fv-chat-welcome p,.appFrame .fv-prompt-grid button,.appFrame .fv-message p { font-size: 14px; }
+.appFrame .fv-prompt-grid button { border-width: 0 0 1px; border-radius: 0; padding: 10px 2px; background: transparent; }
+.appFrame .fv-composer { border-radius: 12px; bottom: calc(70px + env(safe-area-inset-bottom)); box-shadow: 0 3px 14px #2924210d; }
+.appFrame .fv-composer textarea { font: inherit; font-size: 16px; line-height: 1.6; }
+.appFrame .fv-compose-modes button { min-height: 44px; font-size: 13px; }
+.appFrame .fv-message { border-radius: 10px; }
+.appFrame .fv-message small { font-size: 11px; color: var(--text-muted); }
+.appFrame .fv-message-save,.appFrame .fv-compose-bottom >button:first-child { font-size: 13px; min-height: 44px; }
+.appFrame .vocabPlanHero, .appFrame .questionDashboardHero { background: var(--surface); border: 1px solid var(--border); color: var(--text); border-radius: 12px; }
+.appFrame .vocabPlanHero :is(h2,p,.dailyGoalControl) { color: var(--text); }
+.appFrame .vocabPlanHero,.appFrame .questionDashboardHero { padding: 20px; }
+.appFrame .vocabModeTabs { margin: 9px 0 0; }
+.appFrame .vocabModeTabs button { min-height: 48px; }
+.appFrame .vocabPlanHero h2 { font-size: clamp(22px,6vw,29px); }
+.appFrame .update-center, .appFrame .update-center__platform, .appFrame .update-center__release { color: var(--text); background: var(--surface-muted); }
+.appFrame .update-center :is(.update-center__heading p,.update-center__footnote,.update-center__hint,.update-center__release ul,.update-center__download>div) { color: var(--text-muted); }
+.appFrame .update-center__actions button { min-height: 44px; background: var(--surface); border-color: var(--border); color: var(--heading); }
+.appFrame .update-center__actions .update-center__primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.appFrame .update-center__success { color: var(--accent-strong); }
+.appFrame .space-maintenance summary { min-height: 44px; padding-block: 10px; }
+.fly-arrival { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; background: var(--accent-soft); color: var(--heading); padding: 12px; }
+.fly-arrival a { color: var(--accent-strong); }
+.fly-arrival button { min-width: 44px; min-height: 44px; margin-left: auto; color: var(--heading); border: 0; background: transparent; }
+.appFrame .vocabPlanHero .dailyGoalControl select { background: var(--surface-muted); color: var(--heading); }
+.appFrame .fv-status { background: var(--accent-soft); color: var(--accent-strong); }
+body :focus-visible { outline: 2px solid var(--accent,#98452f); outline-offset: 3px; }
+.appShell.splashShell { background: var(--app-bg); }
+.appShell.splashShell .appLogo { background: transparent; border: none; box-shadow: none; }
+.splashPanel .splashMark img { object-fit: contain; border-radius: 18%; }
+.splashCopy h1 { color: var(--heading); font: 600 40px/1.15 Spectral, Georgia, serif; }
+@media (max-width:370px) { .appShell.appFrame { padding-inline: 15px; } .desk-row { gap: 10px; } }
+@media (min-width:700px) { .appShell.appFrame { padding-inline: 38px; } .desk-tools { justify-content: flex-start; } .desk-tools button { flex: 0 1 auto; padding: 8px 20px 8px 0; } }
+@media (prefers-reduced-motion:reduce) { .appShell :is(.desk-row,.masthead-library,.mainNavItem) { transition: none; animation: none; } }
+
+.appShell .fly-masthead h1 { letter-spacing: -.07em; font-weight: 400; }
+.appShell .fly-masthead h1 img { width: 33px; height: 33px; border-radius: 10px 3px 10px 3px; }
+.appShell.appFrame .appPageHeader h1 { font-weight: 620; letter-spacing: -.035em; margin-top: 10px; }
+.appShell .readerProgressDetails > summary, .appShell .readerFolio { color: var(--text-muted); }
+.appShell.appFrame .mainNav { border-color: var(--border); }

@@ -1,4 +1,5 @@
 import type { ContextExplanation } from "./contextLookup";
+import { safePersist } from "./storageHealth";
 
 export type CorrectionStatus = "proposed" | "accepted" | "rejected" | "revoked" | "superseded";
 export type CorrectionSourceType = "manual" | "question";
@@ -26,6 +27,7 @@ export type ContextCorrectionRecord = {
     blockId: string | null;
     page: number;
     sentenceIndex: number | null;
+    occurrence?: number;
     sourceText: string;
     sourceTextSha256: string;
   };
@@ -84,6 +86,7 @@ export type CorrectionAnchorInput = {
   blockId?: string;
   page: number;
   sentenceIndex?: number;
+  occurrence?: number;
   sourceText: string;
   surface: string;
   partOfSpeech?: string;
@@ -237,20 +240,16 @@ export function loadContextCorrectionBundle(bookId: string, contentVersion: stri
   return { schemaVersion, format: bundleFormat, bookId, contentVersion, exportedAt: new Date().toISOString(), corrections: [] };
 }
 
-export function persistContextCorrectionBundle(bundle: ContextCorrectionBundle): void {
-  try {
+export function persistContextCorrectionBundle(bundle: ContextCorrectionBundle): boolean {
+  return safePersist(() => {
     window.localStorage.setItem(`${storageKeyPrefix}:${bundle.bookId}`, JSON.stringify({ ...bundle, exportedAt: new Date().toISOString() }));
-  } catch {
-    // Corrections are optional enhancements and must not crash the reader.
-  }
+  }, "语境修订保存失败，当前确认结果尚未保存。请导出修订包后重试。");
 }
 
-export function clearContextCorrectionBundle(bookId: string): void {
-  try {
+export function clearContextCorrectionBundle(bookId: string): boolean {
+  return safePersist(() => {
     window.localStorage.removeItem(`${storageKeyPrefix}:${bookId}`);
-  } catch {
-    // Clearing optional local corrections must not block other data cleanup.
-  }
+  }, "语境修订尚未成功清除，请稍后重试。");
 }
 
 export async function createProposedCorrection(input: CorrectionAnchorInput, result: AiContextResult, provenance: {
@@ -263,7 +262,7 @@ export async function createProposedCorrection(input: CorrectionAnchorInput, res
   const sourceText = clean(input.sourceText);
   const sourceTextSha256 = await sha256Hex(sourceText);
   const exactSignature = [result.lemma, result.partOfSpeech, result.phrasePattern].map(normalized).join("|");
-  const identity = [input.bookId, input.sourceType, input.blockId ?? "", input.sentenceIndex ?? "", sourceTextSha256, exactSignature].join("|");
+  const identity = [input.bookId, input.sourceType, input.blockId ?? "", input.sentenceIndex ?? "", sourceTextSha256, exactSignature, ...(input.occurrence === undefined ? [] : [input.occurrence])].join("|");
   const id = `ctxcorr-${await sha256Hex(identity)}`;
   return {
     id,
@@ -276,7 +275,8 @@ export async function createProposedCorrection(input: CorrectionAnchorInput, res
       page: Math.max(1, Math.trunc(input.page)),
       sentenceIndex: Number.isInteger(input.sentenceIndex) ? input.sentenceIndex ?? null : null,
       sourceText,
-      sourceTextSha256
+      sourceTextSha256,
+      ...(input.occurrence === undefined ? {} : {occurrence: input.occurrence})
     },
     lexical: {
       surface: clean(input.surface),
@@ -337,6 +337,7 @@ type LookupCorrectionInput = {
   surface: string;
   partOfSpeech?: string;
   sourceText: string;
+  occurrence?: number;
 };
 
 function lexicalTokens(value: string): Set<string> {
@@ -359,18 +360,22 @@ function jaccard(left: Set<string>, right: Set<string>): number {
 
 export function findAcceptedCorrection(
   bundle: ContextCorrectionBundle,
-  input: LookupCorrectionInput
+  input: LookupCorrectionInput,
+  status: "accepted" | "proposed" = "accepted"
 ): ContextCorrectionRecord | undefined {
   const surface = normalized(input.surface);
   const source = normalized(input.sourceText);
   const candidates = bundle.corrections.filter((item) =>
-    item.status === "accepted" &&
+    item.status === status &&
+    item.source.occurrence === input.occurrence &&
     item.source.sourceType === input.sourceType &&
     (normalized(item.lexical.surface) === surface || normalized(item.lexical.lemma) === surface) &&
     (bundle.bookId === input.bookId || item.source.sourceType === "question")
   );
+  // A sentence translation is only reusable for that same sentence. A phrase
+  // occurring elsewhere may have another sense and belongs in suggestions.
   return candidates.find((item) => item.source.blockId === (input.blockId ?? null) && normalized(item.source.sourceText) === source)
-    ?? candidates.find((item) => source.includes(normalized(item.lexical.phrase)));
+    ?? candidates.find((item) => !item.source.blockId && normalized(item.source.sourceText) === source);
 }
 
 export function findSimilarCorrection(

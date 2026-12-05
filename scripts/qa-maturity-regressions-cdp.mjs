@@ -424,6 +424,15 @@ async function main() {
     }
 
     async function clickPrimaryNav(label) {
+      // 0.9 keeps the same destinations, with question practice on Study home.
+      if (label === "刷题") {
+        await clickPrimaryNav("首页");
+        await waitForHome();
+        const clicked = await evaluate(`(() => {const button=Array.from(document.querySelectorAll('.desk-tools button')).find(item=>item.textContent.includes('题库训练'));button?.click();return Boolean(button);})()`);
+        assert(clicked, "Home question-training entry was not found");
+        return;
+      }
+      label = ({ "首页": "学习", "单词": "复习" })[label] ?? label;
       const result = await evaluate(`(() => {
         const label = ${JSON.stringify(label)};
         const nav = document.querySelector('nav[aria-label="主导航"]');
@@ -437,13 +446,16 @@ async function main() {
     }
 
     async function clickBook(title) {
+      await clickPrimaryNav("材料");
+      await waitFor("materials route", () => evaluate(`document.querySelector('[data-app-view]')?.dataset.appView === 'library'`));
+      await evaluate(`Array.from(document.querySelectorAll('.fv-library-scope button')).find(item=>item.textContent.includes('系统教材'))?.click()`);
+      await waitFor("system textbooks", () => evaluate(`Boolean(document.querySelector('.fv-book-row'))`));
       const result = await evaluate(`(() => {
         const title = ${JSON.stringify(title)};
-        const library = document.querySelector('section[aria-label="教材库"]');
-        const card = Array.from(library?.querySelectorAll("article") ?? [])
-          .find((item) => item.querySelector("h2")?.textContent?.trim() === title);
-        const button = card?.querySelector("button.primaryAction");
-        if (!button) return { clicked: false, available: Array.from(library?.querySelectorAll("article h2") ?? []).map((item) => item.textContent?.trim()) };
+        const library = document.querySelector('.fv-book-section');
+        const button = Array.from(library?.querySelectorAll('.fv-book-row') ?? [])
+          .find((item) => item.querySelector('strong')?.textContent?.trim() === title);
+        if (!button) return { clicked: false, available: Array.from(library?.querySelectorAll('strong') ?? []).map((item) => item.textContent?.trim()) };
         button.click();
         return { clicked: true };
       })()`);
@@ -454,6 +466,7 @@ async function main() {
       const clicked = await evaluate(`(() => {
         const element = document.querySelector(${JSON.stringify(selector)});
         if (!(element instanceof HTMLElement) || element.matches(":disabled")) return false;
+        for (const disclosure of Array.from(document.querySelectorAll("details")).filter(item => item.contains(element) && item.querySelector("summary") !== element)) if (!disclosure.open) disclosure.querySelector("summary")?.click();
         element.click();
         return true;
       })()`);
@@ -461,17 +474,14 @@ async function main() {
     }
 
     async function readerState() {
-      return evaluate(`(() => {
+      return evaluate(`(async () => {
         const main = document.querySelector('main[data-app-view="reader"]');
-        const text = document.querySelector(".readerChrome .eyebrow")?.textContent?.trim() ?? "";
-        const pagePair = text.startsWith("Page ") ? text.slice(5).split(" · ")[0] : "";
-        const [page, pageCount] = pagePair.split("/").map((value) => Number(value.trim()));
-        return {
-          bookId: main?.getAttribute("data-book-id") ?? "",
-          page: Number.isFinite(page) ? page : null,
-          pageCount: Number.isFinite(pageCount) ? pageCount : null,
-          text
-        };
+        const text = document.querySelector(".readerProgressDetails summary")?.textContent?.trim() ?? "";
+        const page = Number(document.querySelector(".progressSummary strong")?.textContent?.match(/\\d+/)?.[0]);
+        const catalog = globalThis.__qaReaderCatalog ??= await (await fetch('/content/catalog.json')).json();
+        const pageCount = catalog.books.find(book => book.bookId === main?.dataset.bookId)?.pageCount;
+        return { bookId: main?.dataset.bookId ?? "", page: Number.isFinite(page) ? page : null,
+          pageCount: Number.isFinite(pageCount) ? pageCount : null, text };
       })()`);
     }
 
@@ -484,11 +494,12 @@ async function main() {
     }
 
     async function backToLibrary() {
-      await clickSelector('[aria-label="返回书库"]', "back-to-library control");
-      await waitForHome();
+      await clickSelector('[data-reader-back]', "back-to-library control");
+      await waitFor("materials route", () => evaluate(`document.querySelector('[data-app-view]')?.dataset.appView === 'library'`));
     }
 
     async function runCase(name, fn) {
+      if (process.env.QA_MATURITY_CASES && !process.env.QA_MATURITY_CASES.split(",").includes(name)) return;
       const caseStarted = Date.now();
       try {
         const evidence = await fn();
@@ -678,6 +689,8 @@ async function main() {
         };
       })()`);
       assert(beforeImmersive.blockId && Number.isFinite(beforeImmersive.ratio), "Could not capture the pre-immersive reading anchor", beforeImmersive);
+      // The 0.9 compact toolbar exposes immersive mode inside Reading Tools.
+      await clickSelector('[aria-label="打开阅读工具"]', "reader tools before immersive mode");
       await clickSelector('[aria-label="进入沉浸阅读"]', "enter immersive reading control");
       await waitFor("immersive reader", () => evaluate(`document.querySelector('main[data-app-view="reader"]')?.classList.contains("immersiveMode")`));
       await sleep(800);
@@ -721,6 +734,7 @@ async function main() {
       })()`);
       assert(jumped, "Page 51 TOC result could not be activated");
       await waitForReader(mainBookId, 51, 449);
+      await clickSelector(".readerProgressDetails summary", "expanded page progress after chapter jump");
       await waitFor("active page in visible chapter rail", () => evaluate(`(() => {
         const container = document.querySelector(".chapterRail");
         const active = container?.querySelector(".sectionPill.active");
@@ -728,7 +742,10 @@ async function main() {
         const activeRect = active?.getBoundingClientRect();
         return Boolean(containerRect && activeRect && active?.textContent?.trim() === "51" &&
           activeRect.left >= containerRect.left - 1 && activeRect.right <= containerRect.right + 1);
-      })()`));
+      })()`)).catch(async error => {
+        error.details = await evaluate(`(() => {const container=document.querySelector('.chapterRail'),active=container?.querySelector('.active');return {open:document.querySelector('.readerProgressDetails')?.open,scrollLeft:container?.scrollLeft,container:container?.getBoundingClientRect().toJSON(),active:active?.getBoundingClientRect().toJSON(),page:active?.textContent};})()`);
+        throw error;
+      });
       const rail = await evaluate(`(() => {
         const container = document.querySelector(".chapterRail");
         const active = container?.querySelector(".sectionPill.active");
@@ -767,6 +784,7 @@ async function main() {
       assert(session.counter === "1/1", "Review session included more than the one due term", session);
       assert(!session.futureVisible, "Future vocabulary leaked into the due review session", session);
       assert(terms.some((term) => term.id === `${fixturePrefix}future-term` && Date.parse(term.nextReviewAt) > Date.now()), "Future fixture term was not retained as future", terms);
+      await clickSelector(".flashOptionHint", "show word meaning hints");
       const dueOptionClicked = await evaluate(`(() => {
         const option = Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)"))
           .find((item) => item.textContent.includes("能力"));
@@ -776,7 +794,9 @@ async function main() {
       assert(dueOptionClicked, "Due vocabulary dictionary option was not available");
       await waitFor("vocabulary answer stage", () => evaluate(`Boolean(document.querySelector(".flashRatingActions"))`));
       await clickSelector(".flashRatingActions button:first-child", "rate due vocabulary as unknown");
+      await clickSelector(".flashConfirmRating", "confirm unknown rating");
       await waitFor("same-session reinforcement quiz", () => evaluate(`Boolean(document.querySelector(".reinforcementBadge") && document.querySelector(".flashQuiz"))`));
+      await clickSelector(".flashOptionHint", "show word meaning hints");
       const reinforcementOptionClicked = await evaluate(`(() => {
         const option = Array.from(document.querySelectorAll(".flashQuiz button:not(.flashUnknownAction)"))
           .find((item) => item.textContent.includes("能力"));
@@ -785,7 +805,8 @@ async function main() {
       })()`);
       assert(reinforcementOptionClicked, "Reinforcement dictionary option was not available");
       await waitFor("same-session reinforcement answer", () => evaluate(`Boolean(document.querySelector(".flashRatingActions.reinforcement"))`));
-      await clickSelector(".flashRatingActions.reinforcement .primaryAction", "complete same-session reinforcement");
+      await clickSelector(".flashRatingActions.reinforcement button:last-child", "rate reinforcement");
+      await clickSelector(".flashConfirmRating", "complete same-session reinforcement");
       await waitFor("limited vocabulary session completion", () => evaluate(`Boolean(document.querySelector(".flashCompleteState"))`));
       const completion = await evaluate(`(() => ({
         streak: JSON.parse(localStorage.getItem(${JSON.stringify(storageKeys.streak)}) ?? "{}"),
@@ -952,19 +973,20 @@ async function main() {
         vocab: JSON.parse(localStorage.getItem(${JSON.stringify(storageKeys.vocab)}) ?? "[]"),
         progress: JSON.parse(localStorage.getItem(${JSON.stringify(storageKeys.questionProgress)}) ?? "{}"),
         streak: JSON.parse(localStorage.getItem(${JSON.stringify(storageKeys.streak)}) ?? "{}"),
-        correctionKeys: Object.keys(localStorage).filter((key) => key.startsWith("six-sigma-study:context-corrections:v1:"))
+        correctionKeys: Object.keys(localStorage).filter((key) => key.startsWith("six-sigma-study:context-corrections:v1:")),
+        correctionCounts: Object.keys(localStorage).filter(key => key.startsWith("six-sigma-study:context-corrections:v1:")).map(key => JSON.parse(localStorage.getItem(key) ?? "{}").corrections?.length ?? -1)
       }))()`);
 
       await cdp.send("Page.reload", { ignoreCache: true });
       await waitForHome();
       const homeAfterReload = await evaluate(`(() => ({
-        streakValue: document.querySelector(".metricGrid button:nth-child(3) strong")?.textContent?.trim() ?? "",
-        streakLabel: document.querySelector(".metricGrid button:nth-child(3) span")?.textContent?.trim() ?? "",
+        materialSummary: document.querySelector(".desk-row:nth-child(2)")?.textContent?.trim() ?? "",
         currentNav: document.querySelector('nav[aria-label="主导航"] [aria-current="page"] strong')?.textContent?.trim() ?? ""
       }))()`);
       await clickPrimaryNav("单词");
       await waitFor("empty vocabulary plan after reload", () => evaluate(`Boolean(document.querySelector(".vocabPlanHero"))`));
       const vocabAfterReload = await evaluate(`document.querySelector(".vocabPlanHero h2")?.textContent?.trim() ?? ""`);
+      const streakAfterReload = await evaluate(`Array.from(document.querySelectorAll(".vocabPlanHero p")).map(item=>item.textContent?.trim()).find(text=>text?.startsWith("连续学习")) ?? ""`);
       await clickPrimaryNav("刷题");
       await waitFor("question dashboard after reload", () => evaluate(`Boolean(document.querySelector(".questionContinueButton"))`));
       const questionsAfterReload = await evaluate(`(() => ({
@@ -980,8 +1002,11 @@ async function main() {
       assert(immediatelyAfterClear.vocab.length === 0, "Vocabulary remained after normal clear", immediatelyAfterClear);
       assert(Object.keys(immediatelyAfterClear.progress).length === 0, "Question progress remained after normal clear", immediatelyAfterClear);
       assert(Number(immediatelyAfterClear.streak.streak ?? 0) === 0, "Old streak remained after normal clear", immediatelyAfterClear);
-      assert(immediatelyAfterClear.correctionKeys.length === 0, "Context corrections from another book remained after local-data clear", immediatelyAfterClear);
-      assert(homeAfterReload.streakValue === "0" && homeAfterReload.streakLabel === "连续天数", "Old streak revived after reload", homeAfterReload);
+      // The active-book effect may recreate an empty envelope; no correction record may survive.
+      assert(immediatelyAfterClear.correctionCounts.every(count => count === 0), "Context correction records remained after local-data clear", immediatelyAfterClear);
+      // The compact home no longer repeats the streak; verify its navigation and the live Review zero state.
+      assert(homeAfterReload.currentNav === "学习" && streakAfterReload === "连续学习 0 天", "Old streak revived after reload", { homeAfterReload, streakAfterReload });
+      assert(Number(persistedAfterReload.streak.streak ?? 0) === 0, "Old streak persisted again after navigation", persistedAfterReload);
       assert(vocabAfterReload === "0 个待复习", "Old vocabulary revived after reload", { vocabAfterReload, persistedAfterReload });
       assert(questionsAfterReload.summary.startsWith("0/") && questionsAfterReload.action.includes("开始练习"), "Old question progress revived after reload", questionsAfterReload);
       assert(!persistedAfterReload.vocab.some((item) => String(item.id).startsWith(fixturePrefix)), "Fixture vocabulary was persisted again", persistedAfterReload);
@@ -1188,7 +1213,7 @@ async function main() {
       })()`);
       assert(dom.view === "home", "Landmark checks did not run on home", dom);
       assert(accessibleH1.length === 1, "Home did not expose exactly one accessible H1", { accessibleH1, dom });
-      assert(dom.primaryNavCount === 1 && dom.currentCount === 1 && dom.currentLabels[0] === "首页", "Primary navigation did not expose exactly one current page", dom);
+      assert(dom.primaryNavCount === 1 && dom.currentCount === 1 && dom.currentLabels[0] === "学习", "Primary navigation did not expose exactly one current page", dom);
       return { accessibleH1, ...dom };
     });
 
@@ -1203,6 +1228,9 @@ async function main() {
       await waitForHome();
       await waitFor("home scroll reset", () => evaluate(`window.scrollY === 0`));
       const homeScroll = await evaluate(`window.scrollY`);
+      // Keep a genuinely scrollable source after the compact home redesign, without adding fake content.
+      await setViewport(390, 360);
+      await sleep(80);
       await evaluate(`window.scrollTo({ top: 320, behavior: "instant" })`);
       const homeBeforeActive = await evaluate(`window.scrollY`);
       assert(homeBeforeActive > 100, "Home fixture did not become scrollable for active-navigation testing", { homeBeforeActive });

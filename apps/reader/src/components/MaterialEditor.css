@@ -1,0 +1,31 @@
+.fv-library-tools .fv-add-material {
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
+  min-height: 44px; padding: .4rem .75rem; border: 1px solid var(--border-strong);
+  border-radius: .6rem; background: var(--surface); color: var(--heading); white-space: nowrap;
+}
+.fv-dialog.material-editor {
+  background: var(--app-bg); color: var(--text); gap: .75rem;
+  padding: 1.25rem max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}
+.fv-dialog.material-editor header h2 { color: var(--heading); font-size: 1.4rem; }
+.fv-dialog.material-editor header p, .fv-dialog.material-editor .fv-status { color: var(--text-muted); font-size: .82rem; }
+.fv-dialog.material-editor .fv-editor-scroll { overscroll-behavior: contain; padding: 4px; }
+.fv-dialog.material-editor .fv-editor-scroll label { font-size: .87rem; color: var(--text); }
+.fv-dialog.material-editor .fv-editor-scroll :is(input:not([hidden]),select,textarea) {
+  font-size: 1rem; line-height: 1.55; background: var(--surface); color: var(--text); border-color: var(--border-strong);
+}
+.fv-dialog.material-editor .fv-editor-scroll :is(input,select,textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fv-dialog.material-editor .material-editor-field, .fv-dialog.material-editor .material-editor-field > div { display: grid; gap: .3rem; }
+.fv-dialog.material-editor .material-editor-field > div { grid-template-columns: 1fr auto; align-items: center; }
+.fv-dialog.material-editor .material-editor-field button, .fv-dialog.material-editor .material-save-only {
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem; min-height: 44px; padding: .4rem .6rem;
+  color: var(--accent-strong); border: none; background: transparent; font: inherit; font-size: .85rem;
+}
+.fv-dialog.material-editor footer { display: flex; align-items: stretch; gap: .5rem; justify-content: flex-end; }
+.fv-dialog.material-editor .fv-primary { flex: 1; min-height: 44px; background: var(--accent); color: var(--accent-text); }
+.fv-dialog.material-editor button:disabled { opacity: .65; }
+.fv-dialog.material-editor [hidden] { display: none; }
+.fv-dialog.material-editor .fv-icon { color: var(--text); background: var(--surface-muted); }
+@media (min-width: 650px) {
+  .fv-dialog.material-editor { top: 50%; bottom: auto; transform: translate(-50%, -50%); border-radius: 1rem; padding: 1.5rem; }
+}

@@ -172,9 +172,9 @@ async function main() {
     };
   })()`);
 
-  await evaluate(`Array.from(document.querySelectorAll(".mainNavItem")).find((item) => item.textContent.includes("首页"))?.click()`);
-  await waitFor("continue reading", () => evaluate(`Boolean(document.querySelector(".workspaceContinue"))`));
-  await evaluate(`document.querySelector(".workspaceContinue")?.click()`);
+  await evaluate(`Array.from(document.querySelectorAll(".mainNavItem")).find((item) => item.querySelector("strong")?.textContent === "学习")?.click()`);
+  await waitFor("continue reading", () => evaluate(`Boolean(document.querySelector(".fv-continue"))`));
+  await evaluate(`document.querySelector(".fv-continue")?.click()`);
   await waitFor("revert token", () => evaluate(`Array.from(document.querySelectorAll(".wordToken")).some((item) => item.textContent.trim().toLowerCase() === "revert")`));
   await evaluate(`Array.from(document.querySelectorAll(".wordToken")).find((item) => item.textContent.trim().toLowerCase() === "revert")?.click()`);
   await waitFor("revert lookup", () => evaluate(`document.querySelector(".bottomSheet h2")?.textContent?.trim().toLowerCase() === "revert"`));
@@ -196,6 +196,7 @@ async function main() {
   const proposalShot = await capture("01-revert-ai-proposal");
   await evaluate(`Array.from(document.querySelectorAll(".aiCorrectionActions button")).find((item) => item.textContent.includes("采用本次修订"))?.click()`);
   await waitFor("accepted correction", () => evaluate(`Boolean(document.querySelector('[aria-label="已采用的语境修订"]'))`));
+  await waitFor("saved meaning leads the word card", () => evaluate(`document.querySelector(".dictionaryTranslation")?.textContent === document.querySelector(".contextMeaningCard strong")?.textContent`));
   const acceptedMeaning = await evaluate(`document.querySelector(".contextMeaningCard strong")?.textContent?.trim()`);
   await evaluate(`(() => {
     const sheet = document.querySelector(".bottomSheet [data-sheet-scroll-body]");
@@ -290,12 +291,12 @@ async function main() {
   }))()`);
   const chapterShot = await capture("04-chapter-completion");
   await evaluate(`document.querySelector('.nextChapterButton')?.click()`);
-  await waitFor("next chapter navigation", () => evaluate(`document.querySelector('.topBar h1')?.textContent?.includes('Chapter 3')`));
-  const nextChapterHeading = await evaluate(`document.querySelector('.topBar h1')?.textContent?.trim()`);
+  await waitFor("next chapter navigation", () => evaluate(`document.querySelector('.readerDocumentHeader h1')?.textContent?.includes('Chapter 3')`));
+  const nextChapterHeading = await evaluate(`document.querySelector('.readerDocumentHeader h1')?.textContent?.trim()`);
 
-  await evaluate(`Array.from(document.querySelectorAll("button")).find((item) => item.textContent.trim() === "书库")?.click()`);
+  await evaluate(`document.querySelector("[data-reader-back]")?.click()`);
   await waitFor("home navigation after reader", () => evaluate(`Boolean(document.querySelector(".mainNav"))`));
-  await evaluate(`Array.from(document.querySelectorAll(".mainNavItem")).find((item) => item.textContent.includes("刷题"))?.click()`);
+  await evaluate(`Array.from(document.querySelectorAll(".desk-tools button")).find((item) => item.textContent.includes("题库训练"))?.click()`);
   await waitFor("question dashboard", () => evaluate(`Boolean(document.querySelector(".questionModeCards"))`));
   await evaluate(`Array.from(document.querySelectorAll(".questionModeCards button")).find((item) => item.textContent.includes("看题"))?.click()`);
   await waitFor("question AI button", () => evaluate(`Boolean(document.querySelector(".questionActions .aiHelpButton"))`));

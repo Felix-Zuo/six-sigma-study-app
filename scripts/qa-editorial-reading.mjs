@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {editorialStockPath,takeEditorialReading} from '../server/editorial-reading.mjs';
+const fixture = n => ({title:'Practice lesson '+n,article:Array.from({length:4},(_,j)=>Array.from({length:70},(_,k)=>'word'+String.fromCharCode(97+(j+k+n)%26)).join(' ')+'.').join('\n\n'),questions:['What happened in the passage?','Have you ever been there?','Why do you think this matters?']});
+const records=new Map([[editorialStockPath,{value:[fixture(0),fixture(1)]}]]);
+const store={async readJson(k){return records.get(k)},async createJson(k,value){if(!records.has(k))records.set(k,{value});return records.get(k)}};
+const materials=new Map(),articles={async get(k){return materials.get(k)||null},async put({material,baseRevision}){assert.equal(baseRevision,0);if(materials.has(material.id))throw Error('exists');materials.set(material.id,material)}};
+const take=(date,time='07:30')=>takeEditorialReading({date,now:new Date(date+'T'+time+':00+08:00'),store,articles});
+assert.equal(await take('2026-12-04','07:29'),null);
+const [a,b]=await Promise.all([take('2026-12-04'),take('2026-12-04')]);assert.equal(a.id,b.id);assert.equal(a.textEn,b.textEn);
+const next=await take('2026-12-05');assert.notEqual(next.textEn,a.textEn);assert.equal(await take('2026-12-06'),null);
+materials.set('daily-reading-2026-12-07',{id:'daily-reading-2026-12-07',deletedAt:'deleted'});assert.ok((await take('2026-12-07')).deletedAt);
+console.log('PASS: scheduled reserve uses reviewed lessons only after the release time; retries, tombstones, competing drafts and used stock are preserved.');

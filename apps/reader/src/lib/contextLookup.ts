@@ -186,66 +186,26 @@ function clippedTranslation(value?: string): string | undefined {
   return clean.length <= 72 ? clean : `${clean.slice(0, 71)}…`;
 }
 
-function sentenceMatchScore(sentence: ContextSentenceGloss, sourceText: string, query: string): number {
-  const source = sourceText.toLocaleLowerCase();
-  const candidate = sentence.source.toLocaleLowerCase();
-  const queryKey = normalize(query);
-  if (source === candidate) {
-    return 1000;
-  }
-  let score = 0;
-  if (source.includes(candidate) || candidate.includes(source)) {
-    score += 300;
-  }
-  const sourceWords = new Set(source.match(/[a-z]+(?:[-'][a-z]+)*/g) ?? []);
-  const candidateWords = candidate.match(/[a-z]+(?:[-'][a-z]+)*/g) ?? [];
-  score += candidateWords.filter((word) => sourceWords.has(word)).length * 4;
-  if (queryKey && sentence.meanings[queryKey]) {
-    score += 120;
-  }
-  return score;
+function selectAlignedSentence(gloss: ContextBlockGloss | undefined, sourceText: string, query: string) {
+  const normalized = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+  const source = normalized(sourceText);
+  const candidates = gloss?.sentences?.filter(item => item.confidence !== "low") || [];
+  const same = candidates.filter(item => normalized(item.source) === source);
+  if (same.length === 1) return same[0];
+  // A caller may have a whole block rather than direct sentence offsets.
+  const contained = candidates.filter(item => source.includes(normalized(item.source)) && normalized(item.source).includes(normalized(query)));
+  return contained.length === 1 ? contained[0] : undefined;
 }
 
-function selectAlignedSentence(
-  gloss: ContextBlockGloss | undefined,
-  sourceText: string,
-  query: string
-): ContextSentenceGloss | undefined {
-  if (!gloss?.sentences?.length) {
-    return undefined;
-  }
-  const ranked = gloss.sentences
-    .filter((sentence) => sentence.confidence !== "low")
-    .map((sentence) => ({ sentence, score: sentenceMatchScore(sentence, sourceText, query) }))
-    .sort((left, right) => right.score - left.score);
-  return ranked[0]?.score > 0 ? ranked[0].sentence : undefined;
+function containsSuppliedExample(source: string, sentence?: string) {
+  if (!sentence) return false;
+  const words = (text: string) => text.toLowerCase().match(/[a-z0-9]+(?:['’-][a-z0-9]+)*/g)?.join(" ") || "";
+  const target = words(sentence);
+  return Boolean(target && (" " + words(source) + " ").includes(" " + target + " "));
 }
 
-function selectExampleTranslation(value: string | undefined, meaning: string): string | undefined {
-  const clean = value?.replace(/\s+/g, " ").trim();
-  if (!clean || !/[\u3400-\u9fff]/.test(clean)) {
-    return undefined;
-  }
-  const sentences = clean.match(/[^。！？!?；]+[。！？!?；]?/g)?.map((item) => item.trim()).filter(Boolean) ?? [clean];
-  if (sentences.length <= 1) {
-    return clean;
-  }
-  const keywords = meaning
-    .replace(/^(?:n|v|vt|vi|adj|adv|pron|prep|conj|art|num|aux|int)\.\s*/i, "")
-    .split(/[；;，,、/]/)
-    .map((item) => item.replace(/[的了地得]/g, "").trim())
-    .filter((item) => item.length >= 2);
-  const ranked = sentences.map((sentence, index) => ({
-    sentence,
-    index,
-    score: keywords.reduce((score, keyword) => {
-      if (sentence.includes(keyword)) {
-        return score + 20 + keyword.length;
-      }
-      return score + [...keyword].filter((character) => sentence.includes(character)).length;
-    }, 0)
-  })).sort((left, right) => right.score - left.score || left.index - right.index);
-  return ranked[0].score > 0 ? ranked[0].sentence : clean;
+function selectExampleTranslation(value?: string) {
+  return value?.trim() || undefined;
 }
 
 export function resolveContextExplanation(input: {
@@ -255,18 +215,19 @@ export function resolveContextExplanation(input: {
   sourceText: string;
   sourceTranslation?: string;
   contextGloss?: ContextBlockGloss;
+  personal?: boolean;
 }): ContextExplanation {
   const key = normalize(input.query);
   const alignedSentence = selectAlignedSentence(input.contextGloss, input.sourceText, input.query);
   const alignedMeaning = alignedSentence?.meanings?.[key]?.trim();
   const alignedEvidence = alignedSentence?.evidence?.[key];
   const candidates = rules[key] ?? [];
-  const rule = candidates.find((item) => !item.when || item.when.test(input.sourceText));
+  const grammatical = ["which","what","why","how","when","where","who","the","a","an"].includes(key);
+  const rule = candidates.find(item => item.when ? item.when.test(input.sourceText) : !input.personal || grammatical);
   const meaning = rule?.meaning || alignedMeaning || "暂无可靠语境义";
   const alignedTranslation = alignedSentence?.translation?.trim();
-  const exampleTranslation = rule?.exampleTranslation
-    || alignedTranslation
-    || (rule ? selectExampleTranslation(input.sourceTranslation, meaning) : undefined);
+  const suppliedExample = containsSuppliedExample(input.sourceText, rule?.exampleText) ? rule : undefined;
+  const exampleTranslation = suppliedExample?.exampleTranslation || alignedTranslation || selectExampleTranslation(input.sourceTranslation);
   const translatedSentence = clippedTranslation(exampleTranslation);
   const confidence: ContextExplanation["confidence"] = rule
     ? "curated"
@@ -291,7 +252,7 @@ export function resolveContextExplanation(input: {
     needsVerification: evidence === "medium" || evidence === "unavailable",
     sourceText: input.sourceText,
     sourceTranslation: alignedTranslation || input.sourceTranslation,
-    exampleText: rule?.exampleText || alignedSentence?.source || input.sourceText,
+    exampleText: suppliedExample?.exampleText || alignedSentence?.source || input.sourceText,
     exampleTranslation
   };
 }

@@ -1,0 +1,129 @@
+/* Reader-only paper surface; existing global settings and study screens stay independent. */
+.appShell.appFrame.page-reader[data-app-view="reader"] {
+  background: var(--app-bg); padding: 0 24px 40px; max-width: 800px; min-height: 100dvh;
+}
+
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerChrome { margin: 0 -24px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; background: var(--app-bg); }
+.appShell.appFrame.page-reader[data-app-view="reader"] .topBar { gap: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerToolbar { display: flex; align-items: center; gap: 6px; width: 100%; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .headerActions { width: auto; margin-left: auto; flex: 0 0 auto; flex-wrap: nowrap; gap: 2px; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .headerActions > button,
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerBack { flex: 0 0 auto; min-width: 44px; min-height: 44px; height: auto; border: 0; background: transparent; box-shadow: none; color: var(--text); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerBack { display: inline-flex; align-items: center; gap: 6px; padding-left: 0; color: var(--accent-strong); }
+.appShell.appFrame.page-reader[data-app-view="reader"] .headerActions > .modeButton { background: var(--accent-soft); color: var(--accent-strong); }
+.appShell.appFrame.page-reader[data-app-view="reader"] button:focus-visible,
+.appShell.appFrame.page-reader[data-app-view="reader"] summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerMenu { top: calc(100% + 8px); width: min(280px, calc(100vw - 32px)); padding: 12px; border-radius: 10px; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerMenu button { font-size: 13px; font-weight: 500; background: transparent; border: 0; }
+.readerProgressDetails > summary { min-height: 44px; padding: 10px 4px; color: var(--text-muted); font-size: 12px; cursor: pointer; }
+.readerProgressDetails > summary span { margin-left: 12px; }
+.readerProgressDetails[open] { padding-bottom: 6px; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerDocumentHeader { padding: 28px 0 24px; border-bottom: 1px solid var(--border); }
+.readerDocumentHeader .readerDocumentType { margin: 0 0 12px; color: var(--accent-strong); font-size: 12px; font-weight: 600; letter-spacing: .06em; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerDocumentHeader h1 { font-size: clamp(25px, 5.6vw, 34px); line-height: 1.4; letter-spacing: -.025em; overflow-wrap: anywhere; font-weight: 650; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerDocumentHeader h1:lang(en),
+.appShell.appFrame.page-reader[data-app-view="reader"] .sectionBody:lang(en) { font-family: Spectral, Georgia, serif; }
+.readerDocumentHeader .readerDocumentMeta { margin: 13px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerPanel { display: block; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .sectionBlock { padding: 25px 0; border-radius: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .sectionTitle { font-size: 24px; margin: 0 0 22px; overflow-wrap: anywhere; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .sectionMeta { color: var(--text-muted); font-size: 11px; font-weight: 500; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerText { font-size: calc(1.125rem * var(--text-scale, 1)); line-height: 1.9; overflow-wrap: anywhere; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingBody { display: block; min-width: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingPart { margin: 0 0 1.15em; white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(1.125rem * var(--text-scale, 1)); line-height: 1.9; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingPart:last-child { margin-bottom: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] h2.personalReadingPart { margin-top: 1.9em; margin-bottom: .8em; font-size: calc(1.25rem * var(--text-scale, 1)); line-height: 1.5; font-weight: 650; letter-spacing: -.015em; color: var(--heading); }
+.appShell.appFrame.page-reader[data-app-view="reader"] h2.personalReadingPart:first-child { margin-top: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingQuestion { margin-top: 1.6em; padding-top: 1.1em; border-top: 1px solid var(--border); font-weight: 600; color: var(--heading); }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReadingList { padding-left: 1em; text-indent: -1em; }
+.appShell.appFrame.page-reader[data-app-view="reader"][data-material-kind="memo"] .personalReadingPart { font-size: calc(1rem * var(--text-scale, 1)); line-height: 1.9; }
+.appShell.appFrame.page-reader[data-app-view="reader"][data-material-kind="memo"] h2.personalReadingPart { font-size: calc(1.25rem * var(--text-scale, 1)); }
+.appShell.appFrame.page-reader[data-app-view="reader"] .wordToken {
+  padding: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.readerPanel .sectionBody ::selection {
+  color: var(--heading);
+  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent) 26%, var(--surface));
+}
+/* One inline decoration per expression lets the engine paint every line fragment,
+   including word spaces, while individual source offsets remain measurable. */
+.appShell.appFrame.page-reader[data-app-view="reader"] .fv-phrase-mark {
+  padding: 0;
+  text-decoration: underline solid var(--accent);
+  text-decoration-color: color-mix(in srgb, var(--accent) 68%, transparent);
+  text-decoration-thickness: max(1px, .078em);
+  text-underline-offset: .19em;
+  text-decoration-skip-ink: none;
+}
+.appShell.appFrame.page-reader[data-app-view="reader"] .fv-phrase-mark .wordToken {
+  padding: 0;
+  text-decoration: none;
+}
+.readerPanel { position: relative; --passage-ink: #9b581e; }
+.appShell[data-theme="dark"] .readerPanel { --passage-ink: #e6b47e; }
+.readerPanel ::highlight(fly-saved-passages) {
+  text-decoration: underline solid var(--passage-ink);
+  text-decoration-thickness: 1.5px;
+  text-decoration-skip-ink: none;
+}
+.readerPanel .savedPassageLines { position: absolute; inset: 0; pointer-events: none; overflow: hidden; user-select: none; }
+.savedPassageLines i { position: absolute; height: 1.5px; background: var(--passage-ink); }
+.appShell.appFrame.page-reader[data-app-view="reader"] .fv-phrase-hint { margin: 0 0 23px; padding: 0; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .personalReaderEnd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 0; border-top: 1px solid var(--border); }
+.personalReaderEnd > p { color: var(--text-muted); font-size: 13px; margin: 0; }
+.personalReaderEnd button { border: 0; background: transparent; color: var(--accent-strong); min-height: 44px; font-size: 13px; padding: 8px 0; }
+.page-reader .readerFolio {
+  display: flex; align-items: center; gap: 12px; padding: 2px 4px 3px;
+  font-size: 11px; line-height: 1.55; font-variant-numeric: tabular-nums; color: var(--text-muted);
+}
+.readerFolio > span:first-child { max-width: 52%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.readerFolioTrack { flex: 1; height: 2px; background: var(--border); overflow: hidden; }
+.readerFolioTrack i { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform 260ms ease; }
+.appShell.appFrame.page-reader .headerActions > .tocButton { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-strong); }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerDocumentHeader { padding-block: 35px 24px; }
+.page-reader .readerDocumentHeader .readerDocumentType { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; }
+.readerDocumentType::before { content: ""; width: 21px; height: 2px; background: currentColor; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerDocumentHeader h1:lang(en) {
+  max-width: 24ch; font-size: clamp(34px, 8.6vw, 47px); line-height: 1.1; letter-spacing: -.045em; text-wrap: balance;
+}
+.page-reader .readerOutlineSubtitle { margin: 5px 0 0; font-size: 13px; color: var(--text-muted); line-height: 1.45; }
+.appShell.page-reader .tocPanel { border-radius: 22px 22px 0 0; }
+.page-reader .readerOutlineList { display: grid; padding: 0; align-content: start; }
+.page-reader .readerOutlineRow {
+  display: grid; grid-template-columns: 28px minmax(0, 1fr) 18px; gap: 11px; align-items: center;
+  min-height: 68px; width: 100%; padding: 11px 9px; border: 0; border-bottom: 1px solid var(--border);
+  background: transparent; color: var(--text); text-align: left;
+}
+.readerOutlineRow .readerOutlineIndex { font: 600 18px/1 Spectral, Georgia, serif; color: var(--text-muted); }
+.readerOutlineRow small { display: block; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
+.readerOutlineRow strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 15px; line-height: 1.4; font-weight: 580; }
+.page-reader .readerOutlineRow[aria-current] { background: var(--accent-soft); border-radius: 9px; border-color: transparent; }
+.readerOutlineRow[aria-current] .readerOutlineIndex, .readerOutlineRow svg { color: var(--accent-strong); }
+.readerTocScope { display: flex; align-items: center; gap: 4px; margin: 2px 0 10px; }
+.readerTocScope button { min-height: 44px; border: 0; border-radius: 8px; padding: 4px 13px; background: transparent; color: var(--text-muted); }
+.readerTocScope button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.page-reader .tocList .tocItem { grid-template-columns: 53px minmax(0, 1fr) minmax(35px,auto); border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; min-height: 54px; padding: 10px 7px; }
+.page-reader .tocList .tocItem.active { background: var(--accent-soft); border-radius: 8px; border-color: transparent; }
+.page-reader .tocItem:not(:has(small)) { grid-template-columns: 48px minmax(0, 1fr); }
+.page-reader .tocItem.active > span { color: var(--accent-strong); }
+.page-reader .personalReadingPart:focus:not(:focus-visible) { outline: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .appShell.page-reader .tocPanel { animation: readerSheetEnter 235ms cubic-bezier(.2,.76,.22,1) both; }
+  @keyframes readerSheetEnter { from { opacity: .4; translate: 0 30px; } to { opacity: 1; translate: 0 0; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .readerFolioTrack i { transition: none; }
+  .appShell.page-reader .tocPanel { animation: none; }
+}
+.appShell.appFrame.page-reader[data-app-view="reader"] .chapterCompletion { padding: 24px 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+.appShell.appFrame.page-reader[data-app-view="reader"] .readerWatermark { margin-top: 24px; font-size: 10px; color: var(--text-muted); }
+@media (max-width: 360px) {
+  .appShell.appFrame.page-reader[data-app-view="reader"] { padding-inline: 18px; }
+  .appShell.appFrame.page-reader[data-app-view="reader"] .readerChrome { margin-inline: -18px; padding-inline: 12px; }
+  .appShell.appFrame.page-reader[data-app-view="reader"] .readerBack { font-size: 12px; gap: 2px; }
+  .appShell.appFrame.page-reader[data-app-view="reader"] .headerActions > button { padding-inline: 8px; font-size: 12px; }
+}
