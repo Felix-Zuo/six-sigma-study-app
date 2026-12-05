@@ -1,6 +1,6 @@
 # Fly View (飞阅) Project State
 
-Last updated: 2026-07-17 Asia/Shanghai
+Last updated: 2026-12-05 Asia/Shanghai
 
 ## Objective
 
