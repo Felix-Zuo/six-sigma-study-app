@@ -11,6 +11,8 @@ import { materialPollPeriod } from "../server/material-poll-period.mjs";
 
 // Real PostgreSQL in WASM; never read an account or production connection.
 // Install @electric-sql/pglite in an isolated directory and pass dist/index.js.
+assert.throws(() => createPersonalObjectStore({env: {BLOB_STORE_ID: "old-store"}}),
+  err => err.status === 503 && err.code === "storage_unconfigured");
 const { PGlite } = await import(process.argv[2] ? pathToFileURL(resolve(process.argv[2])).href : "@electric-sql/pglite");
 const db = new PGlite();
 const ddl = await readFile(new URL("../server/sql/private-objects.sql", import.meta.url), "utf8");

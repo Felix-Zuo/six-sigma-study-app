@@ -1,4 +1,4 @@
-import { get } from "@vercel/blob";
+import { fetchReleaseObject } from "./neon-release-object.mjs";
 import { releaseInfo } from "./release-info.mjs";
 import { releaseManifest } from "./release-manifest.mjs";
 import { validateReleaseManifest } from "./release-handler.mjs";
@@ -23,7 +23,7 @@ async function fetchArchive(origin, release, key, signal, fetchImpl) {
   return { size: release.size, stream: response.body };
 }
 
-export function createDownloadHandler({ env = process.env, getBlob = get, manifest = releaseManifest, fetchImpl = fetch } = {}) {
+export function createDownloadHandler({ env = process.env, readNeon = fetchReleaseObject, manifest = releaseManifest, fetchImpl = fetch } = {}) {
   return async (request) => {
     let headers = new Headers();
     try {
@@ -35,15 +35,26 @@ export function createDownloadHandler({ env = process.env, getBlob = get, manife
       const pathname = env.FLY_VIEW_APK_PATH || releaseInfo.pathname;
       if (!/^releases\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,160}\.apk$/.test(pathname)) throw new Error("Invalid release configuration");
       let result;
-      if (env.FLY_VIEW_APK_ARCHIVE_ORIGIN && env.FLY_VIEW_APK_ARCHIVE_KEY) {
+      let source = "neon";
+      if (env.FLY_VIEW_APK_NEON_STORAGE) {
+        // Limit the time to first headers without imposing a deadline on a
+        // phone already streaming a valid package over a slow connection.
+        const connection = new AbortController();
+        const timer = setTimeout(() => connection.abort(), 12_000);
+        try {
+          result = await readNeon(JSON.parse(env.FLY_VIEW_APK_NEON_STORAGE), release,
+            AbortSignal.any([request.signal, connection.signal]), fetchImpl);
+        } catch {
+          request.signal.throwIfAborted();
+        } finally { clearTimeout(timer); }
+      }
+      if (!result && env.FLY_VIEW_APK_ARCHIVE_ORIGIN && env.FLY_VIEW_APK_ARCHIVE_KEY) {
+        source = "archive";
         result = await fetchArchive(env.FLY_VIEW_APK_ARCHIVE_ORIGIN, release, env.FLY_VIEW_APK_ARCHIVE_KEY, request.signal, fetchImpl)
           .catch(() => null);
       }
-      if (!result) {
-        const blob = await getBlob(pathname, { access: "private", ...(env.BLOB_STORE_ID ? { storeId: env.BLOB_STORE_ID } : {}), abortSignal: request.signal });
-        if (!blob || blob.statusCode !== 200 || !blob.stream) throw new ApiError(404, "download_unavailable", "安装包尚未就绪，请稍后再试。");
-        result = { size: blob.blob.size, stream: blob.stream };
-      }
+      if (!result) throw new ApiError(503, "download_unavailable", "安装包暂时无法下载，请稍后重试。");
+      headers.set("X-Fly-Release-Source", source);
       headers.set("Content-Type", "application/vnd.android.package-archive");
       headers.set("Content-Disposition", `attachment; filename="${pathname.slice("releases/".length)}"`);
       headers.set("Content-Length", String(result.size));

@@ -78,6 +78,7 @@
     "@neondatabase/serverless": "^1.2.2",
     "@vercel/blob": "^2.9.0",
     "@vercel/queue": "^0.11.1",
+    "aws4fetch": "^1.0.20",
     "web-push": "^4.0.0"
   },
   "overrides": {

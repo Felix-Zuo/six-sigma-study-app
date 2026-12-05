@@ -6,7 +6,8 @@ import path from 'node:path';
 import {build} from 'esbuild';
 import {IDBFactory} from 'fake-indexeddb';
 import {createLearningActivityHandler} from '../server/learning-activity-handler.mjs';
-import {createLearningActivityStore,createLearningActivityRepository} from '../server/learning-activity-store.mjs';
+import {createBlobObjectStore} from '../server/blob-material-store.mjs';
+import {createLearningActivityRepository} from '../server/learning-activity-store.mjs';
 import {validateLearningActivity,summarizeLearningActivity} from '../server/learning-activity-schema.mjs';
 import {readLearningActivity} from './read-learning-activity.mjs';
 
@@ -61,7 +62,7 @@ const mockBlob=()=>{
   }};
 };
 const mock=mockBlob(),token='test-activity-token-not-a-real-secret',env={FLY_VIEW_SYNC_TOKEN:token};
-const store=createLearningActivityStore({sdk:mock.sdk,env}),clock=()=>new Date('2026-12-03T16:00:00.000Z');
+const store=createBlobObjectStore({sdk:mock.sdk,env}),clock=()=>new Date('2026-12-03T16:00:00.000Z');
 const handler=createLearningActivityHandler({env,storeFactory:()=>store,clock});
 const repository=createLearningActivityRepository(store,clock);
 const request=(method,body,authorization=`Bearer ${token}`,suffix='?date=2026-12-02')=>new Request(`https://fly-view-personal.vercel.app/api/learning-activity${suffix}`,{method,headers:{...(authorization?{Authorization:authorization}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
@@ -104,7 +105,7 @@ await test('read-only CLI bridge uses private config and distinguishes no-data f
 });
 await test('confirmed migration gaps preserve old markers, accept real observations and never double count restored snapshots', async()=>{
   const mock=mockBlob();
-  const original=createLearningActivityStore({sdk:mock.sdk,env});
+  const original=createBlobObjectStore({sdk:mock.sdk,env});
   const device=current.deviceId,other='old-missing-device-0001',day=current.day;
   const registered='learning-activity/devices/'+device+'.json', daily='learning-activity/daily/'+day+'/'+device+'.json';
   const unknownRegistry='learning-activity/devices/'+other+'.json';

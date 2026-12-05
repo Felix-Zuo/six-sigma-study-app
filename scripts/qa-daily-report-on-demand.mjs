@@ -404,4 +404,28 @@ await test('the real queued 16:30 delivery can send a stage report before any de
   assert.doesNotMatch(notified[0].textZh,/阅读和复习都是零/);
 });
 
+await test('day seven compares actual daily snapshots, retains unknown days and updates when earlier evidence arrives', async () => {
+  const end = '2026-12-08', reportId = 'daily-report-' + end;
+  const app = setup({now: () => new Date(end+'T08:30:00.000Z')});
+  const source = snapshot();
+  const evidence = {term:'come in handy',kind:'phrase',state:'again',evidence:'fsrs-self-rating',
+    observedAt:source.observedThroughAt,dueAt:source.observedThroughAt};
+  await app.activity.put({...source,focusTerms:[evidence]});
+  const get = () => app.handler(request({body:{date:end}}));
+  assert.equal((await get()).status,200);
+  const first = await app.materials.get(reportId);
+  assert.match(first.textZh,/本周有 1 天取得设备快照/);
+  assert.match(first.textZh,/2026-12-02　阅读接触 384 个词位/);
+  assert.match(first.textZh,/2026-12-03　没有同步快照，学习量未知/);
+  assert.doesNotMatch(first.textZh,/2026-12-03　阅读接触 0/);
+  assert.equal((await (await get()).json()).created,false);
+  const earlier=structuredClone(source);earlier.day='2026-12-03';
+  earlier.coverageStartAt='2026-12-03T07:00:00.000Z';earlier.observedThroughAt='2026-12-03T08:28:00.000Z';
+  earlier.vocabulary=null;earlier.focusTerms=[];
+  await app.activity.put(earlier);
+  assert.equal((await get()).status,200);
+  const revised=await app.materials.get(reportId);
+  assert.equal(revised.revision,first.revision+1);assert.match(revised.textZh,/本周有 2 天取得设备快照/);
+});
+
 console.log(JSON.stringify({ ok: true, checks }, null, 2));

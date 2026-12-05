@@ -9,6 +9,13 @@ import { prepareRuntime, childEnvironment } from './fly-reading-runtime.mjs';
 
 export const WORKFLOW_ENDPOINT = 'https://fly-view-personal.vercel.app/api/workflow-reading';
 export const shanghaiDate = (date = new Date()) => new Date(date.getTime() + 8 * 60 * 60_000).toISOString().slice(0, 10);
+export function scheduledReadingDate(now, evening) {
+  const today = shanghaiDate(now);
+  // A delayed evening invocation may actually be running after local midnight.
+  // In that case finish the newly current lesson, which still has an upcoming morning slot.
+  return evening && now.getTime() >= Date.parse(today + 'T16:30:00+08:00')
+    ? new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10) : today;
+}
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const wordCount = value => (value.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g) ?? []).length;
 const SAFE_ERRORS = new Set(['invalid_date', 'invalid_draft', 'invalid_brief_status', 'invalid_public_brief', 'empty_response', 'response_too_large', 'invalid_response_json', 'github_oidc_unavailable', 'github_oidc_rejected', 'invalid_github_oidc', 'workflow_api_unavailable', 'local_model_start_failed', 'local_model_start_timeout', 'local_inference_failed', 'incomplete_inference', 'invalid_model_json', 'draft_save_unconfirmed', 'invalid_save_confirmation', 'untrusted_workflow_context', 'unsupported_runtime', 'runtime_extract_failed', 'runtime_binary_missing', 'public_artifact_range_failed', 'public_artifact_size_mismatch', 'public_artifact_download_failed', 'public_artifact_checksum_mismatch']);
@@ -109,10 +116,13 @@ export async function getGithubOidc(env = process.env, fetchImpl = fetch) {
   if (typeof data.value !== 'string' || data.value.length < 50 || data.value.length > 20000 || /\s/.test(data.value)) throw new Error('invalid_github_oidc');
   return data.value;
 }
-export async function requestWorkflowReading(date, draft, { fetchImpl = fetch, oidc = getGithubOidc } = {}) {
+export async function requestWorkflowReading(date, draft, { fetchImpl = fetch, oidc = getGithubOidc, reserve = false } = {}) {
   // A new short-lived token is fetched for each call, including the POST after long CPU inference.
   const token = await oidc();
-  const response = await fetchImpl(`${WORKFLOW_ENDPOINT}${draft ? '' : `?date=${encodeURIComponent(date)}`}`, {
+  const url = new URL(WORKFLOW_ENDPOINT);
+  if (!draft) url.searchParams.set('date', date);
+  if (reserve) url.searchParams.set('purpose','reserve');
+  const response = await fetchImpl(url.toString(), {
     method: draft ? 'POST' : 'GET', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(30_000),
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(draft ? { 'Content-Type': 'application/json' } : {}) },
     ...(draft ? { body: JSON.stringify({ date, draft }) } : {}),
@@ -311,12 +321,16 @@ async function main() {
   if (process.env.GITHUB_ACTIONS !== 'true' || process.env.GITHUB_REPOSITORY !== 'Felix-Zuo/six-sigma-study-app'
     || !['refs/heads/main', 'refs/heads/feat/fly-view-personal-learning-090'].includes(process.env.GITHUB_REF)
     || !['schedule', 'workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)) throw new Error('untrusted_workflow_context');
-  const date = process.env.FLY_READING_DATE || shanghaiDate(); validateDate(date);
+  const date = process.env.FLY_READING_DATE || scheduledReadingDate(new Date(), process.env.FLY_READING_EVENING === 'true'); validateDate(date);
   const dryRun = process.env.FLY_READING_DRY_RUN === 'true';
   if (dryRun && process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch') throw new Error('untrusted_workflow_context');
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'fly-reading-'));
   try {
     const options = { date, directory, progress: (stage, diagnostics) => console.log(JSON.stringify({ stage, ...diagnostics })) };
+    if (process.env.FLY_READING_RESERVE === 'true') {
+      if (dryRun || process.env.GITHUB_EVENT_NAME !== 'schedule' || process.env.FLY_READING_EVENING !== 'true') throw new Error('untrusted_workflow_context');
+      options.request = (day, draft) => requestWorkflowReading(day, draft, {reserve:true});
+    }
     console.log(JSON.stringify(await (dryRun ? runDryPreparation(options) : runPreparation(options))));
   }
   finally {

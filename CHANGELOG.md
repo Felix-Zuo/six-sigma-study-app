@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.12.1-beta.0] - 2026-12-03
+
+- Preserve the exact selected occurrence after changing the reading language and immediately returning from review.
+- Automatically resend locally stored device snapshots for confirmed gaps in the migrated learning history.
+- Move personal learning, scheduled materials and delivery records to Neon PostgreSQL, with encrypted backups and a verified restore procedure.
+
 ## [0.12.0-beta.0] - 2026-12-03
 
 - Introduced a warm editorial palette, four coordinated print illustrations, a dated cover spread and tactile study feedback.
