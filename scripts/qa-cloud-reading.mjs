@@ -37,6 +37,12 @@ await test('public brief keeps B2-C1 and derives only a shorter workload from re
  assert.equal(cloudReadingBrief('2026-12-09',null).focus,'cause, contrast, and everyday workplace communication');
  assert.equal(cloudReadingBrief('2026-12-16',null).focus,'comparison, concession, and thoughtful IELTS opinions');
  assert.equal(cloudReadingBrief('2026-12-23',null).expressions.length,4);
+ assert.equal(cloudReadingBrief('2026-12-30',null).focus,brief.focus);
+ const flagged={...summary,devices:[{focusTerms:[{term:'come in handy',state:'again',evidence:'fsrs-self-rating'},
+    {term:'private-term-marker',state:'fuzzy',evidence:'fsrs-self-rating'}, {term:'on paper',state:'due',evidence:'schedule'}]}]};
+ const practice=cloudReadingBrief(date,flagged).expressions;
+ assert.equal(practice[0],'come in handy');assert.ok(!practice.includes('private-term-marker')&&!practice.includes('on paper'));
+ assert.equal(cloudReadingBrief(date,null,null,[null,summary]).targetWords,'270–290');
 });
 await test('missing runtime OIDC does not fall back to personal keys or call the model',async()=>{
  const s=setup();const out=await s.run({request:new Request('https://local.invalid'),env});assert.equal(out.code,'oidc_unavailable');assert.equal(s.calls.length,0);

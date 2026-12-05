@@ -5,13 +5,14 @@ import { activityDay, shanghaiDay, SHANGHAI_OFFSET } from './learning-activity-s
 import { ApiError, materialDigest, validatePersonalMaterial } from './personal-material.mjs';
 import { authenticate, responseHeaders, readJsonRequest, jsonResponse, errorResponse } from './personal-http.mjs';
 import { createHash } from 'node:crypto';
+import { learningDayIndex, learningWeek, weeklyReportLines } from './weekly-learning.mjs';
 
 const beijingTime = value => new Date(Date.parse(value) + SHANGHAI_OFFSET).toISOString().slice(0, 19).replace('T', ' ');
 const sumRatings = ratings => ratings.again + ratings.fuzzy + ratings.remembered;
 const ratingText = (label, ratings) => `${label}：${sumRatings(ratings)} 次已保存自评（记得 ${ratings.remembered}、模糊 ${ratings.fuzzy}、忘记 ${ratings.again}）。`;
 
 /** Deterministic evidence summary. No language-model call and no inference of inactivity. */
-export function buildDailyReportMaterial({ date, summary, now }) {
+export function buildDailyReportMaterial({ date, summary, now, weekLines }) {
   if (summary.day !== date || !Array.isArray(summary.devices)
     || (summary.devices.length > 0 && !summary.totals)) {
     throw new ApiError(503, 'activity_incomplete', '学习统计尚不完整，请稍后重试。');
@@ -80,6 +81,13 @@ export function buildDailyReportMaterial({ date, summary, now }) {
       lines.push('这次同步覆盖的记录里，阅读和复习都是零。现在就给英语五分钟：打开晨读，读第一段，从词本挑一个表达，用它讲讲你今天做过的事。读完马上开口。');
     } else lines.push('留五分钟给下一轮：从当前到期列表挑一个词和一个短语，先遮住释义回想，再选一个放进自己的口语回答。');
   }
+  const examples = summary.devices.flatMap(device => device.focusTerms ?? [])
+    .filter(item => item.evidence === 'fsrs-self-rating' && ['again','fuzzy'].includes(item.state));
+  if (examples.length) {
+    const selected = [...new Map(examples.map(item => [item.term, item])).values()].slice(0, 2);
+    lines.push('用两分钟复习最近标记的 ' + selected.map(item => item.term + (item.state === 'again' ? '（忘记）' : '（模糊）')).join('、') + '。先遮住释义，再用其中一个说一句自己的话。');
+  }
+  if (weekLines) lines.push('', ...weekLines);
   if (summary.coverage.earlierObservations) {
     lines.push('部分设备只能取回较早的历史快照。这里保留截至最后观测时间的实测数据，此后的学习量仍未知。');
   }
@@ -125,15 +133,16 @@ const generatedProofPath = material => `daily-report-generated/${material.id}/r$
 
 // Count changes, a newly covered device and a change in coverage quality matter.
 // A heartbeat/revision/clock tick alone must not publish another material version.
-function evidenceDigest(summary, now) {
+function evidenceDigest(summary, now, weekLines) {
   const devices = summary.devices.map(device => ({
     deviceId: device.deviceId, collectionStartedAt: device.collectionStartedAt, coverageStartAt: device.coverageStartAt,
     reading: device.reading, reviews: device.reviews,
+    ...(device.focusTerms?.length ? {focusTerms: device.focusTerms.map(({term, state, evidence}) => ({term, state, evidence}))} : {}),
     vocabulary: device.vocabulary ? Object.fromEntries(Object.entries(device.vocabulary).filter(([key]) => key !== 'observedAt')) : null,
     staleAtCutoff: device.staleAtCutoff, vocabularyStaleAtCutoff: device.vocabularyStaleAtCutoff,
     futureClock: Date.parse(device.observedThroughAt) > now.getTime(),
   })).sort((a, b) => a.deviceId.localeCompare(b.deviceId));
-  return createHash('sha256').update(JSON.stringify({ devices, totals: summary.totals,
+  return createHash('sha256').update(JSON.stringify({ devices, totals: summary.totals, ...(weekLines ? {weekLines} : {}),
     missingDevices: summary.missingDevices.map(device => device.deviceId).sort() })).digest('hex');
 }
 
@@ -155,9 +164,10 @@ export async function ensureDailyReport({ date, now = new Date(), env = process.
       return { material: existing, created: false, updated: false };
     }
     const summary = await activity.get(date);
-    const evidence = evidenceDigest(summary, now);
+    const weekLines = learningDayIndex(date) % 7 === 6 ? weeklyReportLines(await learningWeek(activity, summary)) : undefined;
+    const evidence = evidenceDigest(summary, now, weekLines);
     if (existing && proof.value.evidence === evidence) return { material: existing, created: false, updated: false };
-    const material = buildDailyReportMaterial({ date, summary, now });
+    const material = buildDailyReportMaterial({ date, summary, now, weekLines });
     if (existing) { material.createdAt = existing.createdAt; material.revision = existing.revision + 1; }
     const digest = materialDigest(material);
     const savedProof = await store.createJson(generatedProofPath(material), { schemaVersion: 1, digest, evidence });

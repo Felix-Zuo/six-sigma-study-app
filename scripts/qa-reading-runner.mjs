@@ -3,10 +3,18 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { runPreparation, runDryPreparation, qualitySummary, writingTarget, planLocalRepair, validateDate, validateDraft, shanghaiDate, getGithubOidc, requestWorkflowReading, localInferenceBody, normalizeLocalDraft, generateValidatedDraft, readLocalCompletion, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
+import { runPreparation, runDryPreparation, qualitySummary, writingTarget, planLocalRepair, validateDate, validateDraft, shanghaiDate, scheduledReadingDate, getGithubOidc, requestWorkflowReading, localInferenceBody, normalizeLocalDraft, generateValidatedDraft, readLocalCompletion, safeFailure, WORKFLOW_ENDPOINT } from './fly-reading-workflow.mjs';
 import { downloadVerified, childEnvironment } from './fly-reading-runtime.mjs';
 
 const checks = [], test = async (name, run) => { await run(); checks.push(name); };
+await test('evening automation prepares the next Shanghai morning; delayed runs repair the current day', async () => {
+  const late = new Date('2026-12-31T18:00:00+08:00');
+  assert.equal(scheduledReadingDate(late, true), '2027-01-01');
+  assert.equal(scheduledReadingDate(late, false), '2026-12-31');
+  assert.equal(scheduledReadingDate(new Date('2027-01-01T03:30:00+08:00'), true), '2027-01-01');
+  const workflow = await fs.readFile(new URL('../.github/workflows/fly-reading.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /cron: '17 9 \* \* \*'/);
+});
 // Algorithmic unit-test tokens, never a learner article or generated model output.
 const fixtureExpressions = ['at the time', 'it turned out that', 'after a while', 'looking back'];
 const fixtureParagraphs = fixtureExpressions.map((expression, index) => [expression,

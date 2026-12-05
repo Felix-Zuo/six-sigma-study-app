@@ -6,6 +6,7 @@ import { activityDay, shanghaiDay } from './learning-activity-schema.mjs';
 import { ApiError, validatePersonalMaterial } from './personal-material.mjs';
 import { publicReadingPhrases } from './reading-phrase-cards.mjs';
 import { draftMaterial } from '../scripts/daily-learning.mjs';
+import { learningDayIndex, learningWeek } from './weekly-learning.mjs';
 
 // Deliberately not configurable by a request, personal API key, or paid fallback.
 export const CLOUD_READING_MODEL = 'nvidia/nemotron-3.5-lightning-free';
@@ -13,11 +14,10 @@ const PROVIDER = 'nvidia';
 const GATEWAY = 'https://ai-gateway.vercel.sh/v1';
 const DAILY_ATTEMPTS = 3;
 const LEASE_MS = 120_000;
-const PLAN_START = '2026-12-02';
 const PUBLIC_TOPICS = ['small changes in daily routines', 'a misunderstanding between friends', 'learning a practical skill', 'making time for a shared activity', 'a useful conversation at work', 'choosing how to spend a free afternoon', 'adapting to an unexpected change', 'noticing small details in a familiar place', 'sharing responsibility in a group', 'balancing convenience and personal priorities', 'finding a new use for an everyday object', 'asking for and using constructive feedback'];
 const WEEKS = [
-  { focus: 'personal narrative and clear sequence', expressions: ['at the time', 'looking back', 'before I knew it', 'after a while', 'from then on', 'got into the habit of', 'one thing led to another', 'it turned out that'] },
-  { focus: 'cause, contrast, and everyday workplace communication', expressions: ['as a result', 'even so', 'when it comes to', 'bring up', 'follow through', 'get the point across', 'on the same page', 'work out'] },
+  { focus: 'personal narrative and clear sequence', expressions: ['at the time', 'play it by ear', 'looking back', 'come in handy', 'before I knew it', 'after a while', 'one thing led to another', 'it turned out that'] },
+  { focus: 'cause, contrast, and everyday workplace communication', expressions: ['as a result', 'follow up on', 'when it comes to', 'bring up', 'keep things on track', 'get the point across', 'on the same page', 'work out'] },
   { focus: 'comparison, concession, and thoughtful IELTS opinions', expressions: ['for one thing', 'on the other hand', 'to some extent', 'that said', 'at the same time', 'in the long run', 'take into account', 'weigh the options'] },
   { focus: 'transfer familiar expressions into a fresh setting and spontaneous retelling', expressions: ['make room for', 'take a step back', 'keep in mind', 'beyond that', 'put it into practice', 'build on', 'make the most of', 'get used to'] },
 ];
@@ -28,14 +28,15 @@ const existing = material => ({ materialId: material.id, status: material.delete
   ...(material.deletedAt ? { code: 'material_deleted', message: '已保留删除选择，不会重新生成。' } : {}) });
 
 /** Derive a public lesson brief locally. No strings from activity or private content escape. */
-export function cloudReadingBrief(date, summary, previousReading) {
+export function cloudReadingBrief(date, summary, previousReading, history = [summary]) {
   activityDay(date);
-  const offset = Math.max(0, Math.floor((Date.parse(date) - Date.parse(PLAN_START)) / 86_400_000));
-  const week = WEEKS[Math.min(3, Math.floor(offset / 7))];
-  const outcomes = ['word', 'phrase'].flatMap(kind => ['again', 'fuzzy', 'remembered'].map(key => summary?.totals?.reviews?.[kind]?.[key]));
-  const valid = Array.isArray(summary?.devices) && summary.devices.length > 0 && outcomes.every(value => Number.isSafeInteger(value) && value >= 0);
-  const reviews = valid ? outcomes.reduce((sum, value) => sum + value, 0) : 0;
-  const difficult = valid ? outcomes[0] + outcomes[1] + outcomes[3] + outcomes[4] : 0;
+  const offset = learningDayIndex(date);
+  const week = WEEKS[Math.floor(offset / 7) % WEEKS.length];
+  const samples = history.filter(day => day?.devices?.length).map(day =>
+    ['word', 'phrase'].flatMap(kind => ['again', 'fuzzy', 'remembered'].map(key => day.totals?.reviews?.[kind]?.[key]))
+  ).filter(counts => counts.every(value => Number.isSafeInteger(value) && value >= 0));
+  const reviews = samples.flat().reduce((sum, value) => sum + value, 0);
+  const difficult = samples.reduce((sum, counts) => sum + counts[0] + counts[1] + counts[3] + counts[4], 0);
   const lighter = reviews >= 4 && difficult / reviews >= .5;
   const start = offset % week.expressions.length;
   const previous = new Set((previousReading?.deletedAt ? [] : previousReading?.terms ?? [])
@@ -44,10 +45,24 @@ export function cloudReadingBrief(date, summary, previousReading) {
   const reviewCount = lighter ? 2 : 1;
   const review = familiar.length ? Array.from({length: Math.min(reviewCount, familiar.length)},
     (_, index) => familiar[(start + index) % familiar.length]) : [];
-  const practice = [...new Set([...review, ...Array.from({ length: week.expressions.length },
+  // Select canonical, public phrases only. Raw private vocabulary, notes and examples stay in the database.
+  const flagged = new Set((summary?.devices ?? []).flatMap(device => device.focusTerms ?? [])
+    .filter(item => item.evidence === 'fsrs-self-rating' && ['again', 'fuzzy'].includes(item.state))
+    .map(item => String(item.term).trim().toLowerCase()));
+  const duePractice = publicReadingPhrases.filter(phrase => flagged.has(phrase.toLowerCase())).slice(0, 2);
+  const practice = [...new Set([...duePractice, ...review, ...Array.from({ length: week.expressions.length },
     (_, index) => week.expressions[(start + index) % week.expressions.length])])].slice(0, 4);
   return { level: 'B2–C1', style: 'natural American English', topic: PUBLIC_TOPICS[offset % PUBLIC_TOPICS.length], focus: week.focus,
     targetWords: lighter ? '270–290' : '300–330', expressions: practice };
+}
+
+// Both the server and hosted runner derive the same lesson from the same private evidence.
+export async function loadReadingBrief(date, activity, repository) {
+  const prior = dayBefore(date);
+  const [summary, reading] = await Promise.all([activity.get(prior), repository.get('daily-reading-' + prior)]);
+  const weekday = new Date(date).getUTCDay();
+  const reviewWeek = weekday === 0 || weekday === 6 || learningDayIndex(date) % 7 === 0;
+  return cloudReadingBrief(date, summary, reading, reviewWeek ? await learningWeek(activity, summary) : [summary]);
 }
 
 function zero(value) { return (typeof value === 'number' || typeof value === 'string' && /^0(?:\.0+)?$/.test(value)) && Number(value) === 0; }
@@ -151,9 +166,7 @@ export async function ensureCloudReading({ date, env = process.env, request, clo
     if (typeof oidc !== 'string' || oidc.length < 32 || oidc.length > 16_384 || /\s/.test(oidc)) return pending(id, 'oidc_unavailable', '云端生成身份尚未可用，晨读待准备。');
     stage = 'activity';
     const activity = createLearningActivityRepository(activityStoreFactory({ env, signal }), () => now);
-    const prior = dayBefore(date);
-    const [summary, priorReading] = await Promise.all([activity.get(prior), repository.get('daily-reading-'+prior)]);
-    const brief = cloudReadingBrief(date, summary, priorReading);
+    const brief = await loadReadingBrief(date, activity, repository);
     stage = 'pricing';
     const publicGet = async pathname => {
       const response = await fetchImpl(`${GATEWAY}${pathname}`, { method: 'GET', redirect: 'error', cache: 'no-store', credentials: 'omit', signal, headers: { Accept: 'application/json' } });

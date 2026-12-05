@@ -1,18 +1,18 @@
 # 飞阅个人同步服务
 
-本服务为个人设备提供素材同步与受保护的安装包下载。私人素材和安装包只写入 Private Blob，不写入公开仓库、网页资源目录或日志。代码仓库只保留协议、通用测试和公开版本说明。
+本服务为个人设备提供素材同步与受保护的安装包下载。私人素材、设备活动、日报和通知登记写入 Neon PostgreSQL。安装包保存在独立的私有对象存储，手机沿用原配对下载。代码仓库只保留协议、通用测试和公开版本说明。
 
 ## 服务配置
 
 - 正式地址：`https://fly-view-personal.vercel.app`
 - `FLY_VIEW_SYNC_TOKEN`：至少 16 字符、无空白的随机配对凭据，设置为服务器环境变量。不要加 `VITE_`、`NEXT_PUBLIC_` 前缀。
-- `BLOB_STORE_ID`：连接到此项目的 Private Blob store。SDK 默认使用该变量及 Vercel OIDC；本地维护如需访问 Blob，应使用独立授权配置，不能把 Blob 凭据交给客户端。
+- `FLY_VIEW_DATABASE_URL` 使用服务端专用的 Neon 连接。部署前先应用 `server/sql/private-objects.sql`，并向运行角色授予该 schema 的 USAGE 和对象表的 SELECT、INSERT、UPDATE。新部署缺少连接时会返回 503。详见[存储与迁移](personal-storage-migration.zh.md)。
 - `FLY_VIEW_ALLOWED_ORIGINS`：可选，逗号分隔的额外网页 origin。默认允许正式网页、`capacitor://localhost`、Android 和本地开发使用的 `http(s)://localhost` / `http(s)://127.0.0.1`。
 - `FLY_VIEW_RELEASE_JSON`：可选的已验证安装包 manifest JSON；未设置时读取 `server/release-manifest.mjs` 的 `releaseManifest`。未发布 manifest 时返回 404。
 - 安装包默认路径由 `server/release-info.mjs` 的 `pathname` 决定，服务器可通过 `FLY_VIEW_APK_PATH` 覆盖。
 - `FLY_VIEW_PUBLIC_ORIGIN`：可选的正式发布 origin，用于校验 manifest。默认使用上述正式地址。
 
-入口采用 Vercel Node.js Web Standard `fetch` 导出。应用部署配置应保留 `api/*.mjs` 和导入的 `server/*.mjs`，下载函数应具有足够的执行时间。安装包上传直接使用 Blob SDK/CLI，不经过小文件 JSON 接口。
+入口采用 Vercel Node.js Web Standard `fetch` 导出。应用部署配置应保留 `api/*.mjs` 和导入的 `server/*.mjs`，下载函数应具有足够的执行时间。安装包通过独立的发布工具上传，素材接口只接收 JSON。
 
 ## 素材 API
 
@@ -37,7 +37,7 @@
 
 ## 并发与中断恢复
 
-存储布局全部位于 Private Blob：
+PostgreSQL 表 `fly_view_private.objects` 以路径为主键，保存 JSONB 内容和递增版本。材料使用以下路径。
 
 ```text
 personal-heads/{id}.json
@@ -46,10 +46,10 @@ personal/{id}/r{revision}.json
 ```
 
 1. 先建立不可覆盖的空 head，使任何后续已提交素材都可被枚举。
-2. 以 `claims/b{baseRevision}.json` 的 `allowOverwrite:false` 创建作为提交点。claim 保存完整规范化素材和 SHA-256；同一旧版本只能有一个后继，两个设备即使提交不同的新版本号，也不能同时成功。
+2. 以唯一的 `claims/b{baseRevision}.json` 键插入作为提交点。claim 保存完整规范化素材和 SHA-256；同一旧版本只能有一个后继，两个设备即使提交不同的新版本号，也不能同时成功。
 3. 创建不可覆盖的 `r{revision}.json` 快照。已存在时只接受完全相同的规范化内容。
-4. head 只是加速读取的索引，更新必须携带 `ifMatch:etag`。较新的 head 不会被较旧写入覆盖。
-5. 读取使用 `useCache:false`，沿未合并的 claim 前进；若 writer 在提交点后中断，后续读取会从 claim 补齐快照。重试原请求可以继续完成。所有历史快照和 claim 保留。
+4. head 只是加速读取的索引，更新条件包括读取时的行版本。较新的 head 不会被较旧写入覆盖。
+5. 读取直接查询数据库，并沿未合并的 claim 前进。若 writer 在提交点后中断，后续读取会从 claim 补齐快照。重试原请求可以继续完成。所有历史快照和 claim 保留。
 
 分页每步只枚举一个 head，最多处理 20 个；响应约束在 3.6 MB 内。每个素材最多追踪 64 个尚未压入 head 的 claim，超限会明确返回错误，不返回可能错误的旧内容。正常写入每次更新 head；长时间持续的索引写入故障需要维护人员检查。此实现针对个人素材规模，未实现多人账号、全文搜索或大规模历史清理。
 
@@ -57,13 +57,17 @@ personal/{id}/r{revision}.json
 
 `GET /api/release` 无需配对，返回公开版本元数据：`version`、`versionCode`、`notes`、`apkUrl`、`sha256`、`size`、`publishedAt`。`apkUrl` 固定为同源 `/api/download`，manifest 不包含配对凭据、Blob URL 或私有内容。
 
-`GET /api/download` 必须携带相同 Bearer 凭据。服务器按当前版本清单中的 SHA-256，从同一团队的只读归档获取对应安装包。独立服务凭据只用于两端校验，用户配对码留在应用服务端。归档不可用时尝试原有的 Private Blob。服务返回 `application/vnd.android.package-archive`，附文件长度，并直接流式交付，不把整包载入内存。响应 `private,no-store`，无客户端路径参数或公开直链。调用者完成下载后仍须校验 manifest 的 SHA-256、文件大小和版本，并交由系统安装程序验证签名。当前不支持分段续传。
+手机使用原有配对凭据从同源的 `GET /api/download` 下载。服务器优先从 Neon 私有对象存储按清单摘要读取安装包，核对长度和对象摘要标记后流式交付。手机根据公开清单复核运行包的完整 SHA-256，再交由系统验证签名。客户端收到的 `X-Fly-Release-Source` 是 `neon` 或 `archive`，可用于上线后检查实际来源。
 
-Vercel 官方给出鉴权后从 Private Blob 流式响应的方式；其知识库说明流式响应可处理超过普通 4.5 MB 响应限制的内容。实际部署仍应完成真实 APK 整包下载、哈希与手机安装验证。
+正式环境的敏感变量 `FLY_VIEW_APK_NEON_STORAGE` 使用仅有 `storage:read` 的分支凭据。配置采用 JSON，包含 `endpoint`、`region`、`bucket`、`accessKeyId` 和 `secretAccessKey`。端点仅允许对应区域的 Neon HTTPS 主机。可选的独立归档使用 `FLY_VIEW_APK_ARCHIVE_ORIGIN` 和 `FLY_VIEW_APK_ARCHIVE_KEY`，通过版本摘要和短时证明按需回退。两处都取不到对应签名包时，手机可稍后重试。
 
-- [Private Blob 交付方式](https://vercel.com/docs/vercel-blob/private-storage)
-- [Vercel 响应大小与流式交付](https://vercel.com/kb/guide/how-to-bypass-vercel-body-size-limit-serverless-functions)
-- [Blob SDK 与条件写入](https://vercel.com/docs/vercel-blob/using-blob-sdk)
+发布新签名包时，先更新 `server/release-info.mjs` 的版本与更新说明，再运行下列命令。上传使用仓库外的独立发布凭据（`storage:read` 和 `storage:write`）。同一摘要对应同一对象。工具逐字节回读并校验上传内容后才写入公开版本清单。将已验证的清单随代码部署，即可向已安装的手机提供更新。
+
+```powershell
+node scripts/publish-private-release.mjs --config ../secrets/fly-view-cloud.json --apk android/app/build/outputs/apk/release/app-release.apk --storage-config ../secrets/fly-view-neon-session/apk-publisher.private.json
+```
+
+[Neon 私有对象存储](https://neon.com/docs/storage/buckets) · [Vercel 流式交付](https://vercel.com/kb/guide/how-to-bypass-vercel-body-size-limit-serverless-functions)
 
 ## 从本聊天或桌面维护素材
 

@@ -1,5 +1,9 @@
 // Each note is attached only to a matching passage sentence. Material cards remain private.
 const expressions = [
+  ['play it by ear', '到时候再看情况决定', '没有把安排定死时可以说 Let’s play it by ear。', 'If it rains this afternoon, we can play it by ear.'],
+  ['come in handy', '正好能派上用场', '常说 something might come in handy，表示先留着，可能会需要。', 'Keep the extra copy. It might come in handy.'],
+  ['follow up on', '跟进之前的事', '用 follow up on a request 或 our conversation 重新接起话题。', 'I wanted to follow up on your offer to help.'],
+  ['keep things on track', '让事情按计划进行', '可用来解释某个行动如何帮助大家继续往前推进。', 'A quick check before lunch helped keep things on track.'],
   ['by heart', '熟记在心', '常和 know、learn 搭配，指熟悉到不用翻看原文。', 'After three weeks on the route, I knew it by heart.'],
   ['by the time', '到……的时候', '引出一个时间点，再说另一件事到那时已经怎么样了。', 'By the time I got there, the doors had closed.'],
   ['I figured', '我想，我原以为', '用来引出根据当时情况做出的推测。', 'I figured we had time for one more stop.'],

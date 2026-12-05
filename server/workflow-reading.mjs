@@ -3,10 +3,11 @@ import {createPersonalObjectStore} from './personal-object-store.mjs';
 import {createPersonalRepository} from './personal-repository.mjs';
 import {createLearningActivityRepository,createLearningActivityStore} from './learning-activity-store.mjs';
 import {shanghaiDay} from './learning-activity-schema.mjs';
-import {cloudReadingBrief,requestBody,validateReadingDraft} from './cloud-reading.mjs';
+import {loadReadingBrief,requestBody,validateReadingDraft} from './cloud-reading.mjs';
 import {released} from './daily-delivery.mjs';
 import {notifyMaterialCommitted} from './web-push.mjs';
 import {readJsonRequest} from './personal-http.mjs';
+import {refillEditorialReading} from './editorial-reading.mjs';
 
 const issuer='https://token.actions.githubusercontent.com';
 const audience='https://fly-view-personal.vercel.app/api/workflow-reading';
@@ -59,15 +60,20 @@ export function createWorkflowReadingHandler({env=process.env,clock=()=>new Date
     if(![today,dayOffset(today,1)].includes(date)) return reply({error:'invalid_date'},400);
     try{
       const options={env,signal:AbortSignal.any([request.signal,AbortSignal.timeout(25000)])};
-      const library=createPersonalRepository(storeFactory(options));
+      const store=storeFactory(options), library=createPersonalRepository(store);
+      const reserve=new URL(request.url).searchParams.get('purpose')==='reserve';
       const id='daily-reading-'+date;
-      const existing=await library.get(id);
-      if(existing) return reply({status:existing.deletedAt?'deleted':'ready',created:false});
+      if(reserve){
+        const result=await refillEditorialReading({date,today,store,draft:request.method==='POST'?body.draft:undefined});
+        if(request.method==='POST' || result.status==='ready')return reply(result);
+      }else{
+        const existing=await library.get(id);
+        if(existing) return reply({status:existing.deletedAt?'deleted':'ready',created:false});
+      }
       if(request.method==='GET'){
         const activity=createLearningActivityRepository(activityStoreFactory(options),()=>now);
-        const prior=dayOffset(date,-1);
-        const [summary,priorReading]=await Promise.all([activity.get(prior),library.get('daily-reading-'+prior)]);
-        const brief=cloudReadingBrief(date,summary,priorReading);
+        const brief=await loadReadingBrief(date,activity,library);
+        if(reserve)brief.topic='a neighborly exchange or practical problem involving '+brief.topic;
         return reply({status:'prepare',brief,messages:requestBody(brief).messages});
       }
       let material;

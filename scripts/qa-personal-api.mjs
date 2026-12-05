@@ -220,9 +220,10 @@ assert.equal((await createReleaseHandler({ env, manifest: { ...manifest, apkUrl:
 
 let downloadReads = 0; let emitted = 0;
 const apkSize = 6 * 1024 * 1024;
-const downloadHandler = createDownloadHandler({ env, getBlob: async (pathname, options) => {
-  downloadReads++; assert.equal(pathname, "releases/fly-view-0.12.0.apk"); assert.equal(options.access, "private");
-  return { statusCode: 200, blob: { size: apkSize }, stream: new ReadableStream({ pull(controller) {
+const downloadHandler = createDownloadHandler({ env: {...env, FLY_VIEW_APK_NEON_STORAGE:"{}"},
+  manifest: {...manifest, size: apkSize}, readNeon: async (_config, release) => {
+  downloadReads++; assert.equal(release.sha256, manifest.sha256);
+  return {size: apkSize, stream: new ReadableStream({ pull(controller) {
     if (emitted >= apkSize) { controller.close(); return; }
     const chunk = new Uint8Array(Math.min(65536, apkSize - emitted)); emitted += chunk.byteLength; controller.enqueue(chunk);
   } }) };

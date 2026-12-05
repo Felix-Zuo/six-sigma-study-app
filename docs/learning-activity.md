@@ -16,7 +16,7 @@ The client creates a heartbeat when opened/resumed and once per foreground minut
 
 ## Private API
 
-`POST /api/learning-activity` accepts only the version-1 summary whitelist. It uses the existing private-space Bearer authentication and origin checks. Provider storage is private Blob; conditional writes prevent an older upload overwriting a newer snapshot. Retrying the same version/content is idempotent; differing content under the same revision is rejected. Client-generated random device identifiers prevent different devices replacing one another.
+`POST /api/learning-activity` accepts only the version-1 summary whitelist. It uses the existing private-space Bearer authentication and origin checks. The private PostgreSQL database stores each device snapshot. Conditional updates preserve the newer revision when two uploads overlap. Retrying the same version/content is idempotent; differing content under the same revision is rejected. Client-generated random device identifiers prevent different devices replacing one another.
 
 Partition: `learning-activity/daily/YYYY-MM-DD/DEVICE_ID.json`. A separate private device index makes previously observed but missing devices explicit. Per-device/day snapshots are cumulative. The endpoint retains the latest snapshot, **not a historical event log or point-in-time reconstruction**.
 
