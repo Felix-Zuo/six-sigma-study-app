@@ -24,8 +24,8 @@ export async function exerciseReaderInk({ cdp, evaluate, tap, until, shot }) {
       a:{x:a.left+1,y:a.bottom},b:{x:b.right-1,y:b.bottom}};
   })()`);
   await go(); await draw([first.b, first.a]);
-  await until('backward touch underline selects two complete words', async () => await selected() === 'short walk' && !await active());
-  assert.equal(await evaluate("!!document.querySelector('.selectionActions')"), true);
+  await until('backward touch underline offers actions for two complete words', async () =>
+    await selected() === 'short walk' && !await active() && await evaluate("!!document.querySelector('.selectionActions')"));
   const wrapped = await evaluate(`(()=>{const p=document.querySelector('.personalReadingPart');
     const words=[...p.querySelectorAll('.wordToken')];const boxes=words.map(w=>w.getBoundingClientRect());
     const wrap=boxes.findIndex(b=>b.top>boxes[0].top+10);
