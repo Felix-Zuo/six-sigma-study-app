@@ -3,7 +3,7 @@ import * as webpush from 'web-push';
 import { createHash, randomBytes, createHmac, timingSafeEqual, ECDH } from 'node:crypto';
 import { createPersonalObjectStore } from './personal-object-store.mjs';
 import { ApiError } from './personal-material.mjs';
-import { released } from './daily-delivery.mjs';
+import { dailyTasksEnabled, released } from './daily-delivery.mjs';
 import { defaultOrigin } from './personal-http.mjs';
 
 const ROOT = 'web-push/';
@@ -191,6 +191,8 @@ async function claimDelivery(store, path, now) {
 /** Private storage + authenticated caller only. Payload never contains article text or titles. */
 export async function notifyMaterialCommitted(material, { env = process.env, storeFactory = createPersonalObjectStore, now = Date.now(), fetchImpl = fetch } = {}) {
   const result = { sent: 0, skipped: 0, failed: 0, expired: 0 };
+  const dailyKind = /^daily-(reading|report)-\d{4}-\d\d-\d\d$/.exec(material?.id)?.[1];
+  if (dailyKind && !dailyTasksEnabled(env)) return result;
   if (!safeId.test(material?.id ?? '') || !Number.isSafeInteger(material?.revision) || material.revision < 1
     || material.deletedAt || !released(material, now) || !`${material.textEn ?? ''}${material.textZh ?? ''}`.trim()) return result;
   const signal = AbortSignal.timeout(8000);
@@ -201,7 +203,6 @@ export async function notifyMaterialCommitted(material, { env = process.env, sto
   await Promise.all(records.map(async ([id, record]) => {
     let claim, deliveryPath;
     try {
-      const dailyKind = /^daily-(reading|report)-\d{4}-\d\d-\d\d$/.exec(material.id)?.[1];
       if (record.source === 'android' && dailyKind && record.nativeDaily?.observedAt <= now
         && now - record.nativeDaily.observedAt < 30 * 60_000 && record.nativeDaily[dailyKind === 'reading' ? 'article' : 'report']) {
         result.skipped++; return;

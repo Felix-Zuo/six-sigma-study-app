@@ -1,3 +1,4 @@
+import { dailyTasksEnabled } from './daily-delivery.mjs';
 import {authenticate,responseHeaders,readJsonRequest,jsonResponse,errorResponse} from './personal-http.mjs';
 import {ApiError} from './personal-material.mjs';
 import {createLearningActivityStore,createLearningActivityRepository} from './learning-activity-store.mjs';
@@ -20,7 +21,7 @@ export function createLearningActivityHandler({env=process.env,storeFactory=crea
       const body=await readJsonRequest(request);
       if(Buffer.byteLength(JSON.stringify(body))>32000)throw new ApiError(413,'activity_too_large','学习统计超过汇总限制。');
       const accepted=await repository.put(body),now=clock();
-      if(accepted.day===shanghaiDay(now)&&now.getTime()>=Date.parse(`${accepted.day}T16:30:00+08:00`)){
+      if(dailyTasksEnabled(env)&&accepted.day===shanghaiDay(now)&&now.getTime()>=Date.parse(`${accepted.day}T16:30:00+08:00`)){
         try{
           // Also run for an idempotent retry: a prior receipt may have survived
           // while the report update failed. The saved statistics remain primary.

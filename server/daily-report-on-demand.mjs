@@ -3,6 +3,7 @@ import { createPersonalRepository } from './personal-repository.mjs';
 import { createLearningActivityStore, createLearningActivityRepository } from './learning-activity-store.mjs';
 import { activityDay, shanghaiDay, SHANGHAI_OFFSET } from './learning-activity-schema.mjs';
 import { ApiError, materialDigest, validatePersonalMaterial } from './personal-material.mjs';
+import { dailyTasksEnabled } from './daily-delivery.mjs';
 import { authenticate, responseHeaders, readJsonRequest, jsonResponse, errorResponse } from './personal-http.mjs';
 import { createHash } from 'node:crypto';
 import { learningDayIndex, learningWeek, weeklyReportLines } from './weekly-learning.mjs';
@@ -101,7 +102,7 @@ export function buildDailyReportMaterial({ date, summary, now, weekLines }) {
   });
 }
 
-function checkedDate(input, now) {
+function checkedDate(input, now, enabled) {
   if (!input || typeof input !== 'object' || Array.isArray(input)
     || Object.keys(input).length !== 1 || !Object.hasOwn(input, 'date')) {
     throw new ApiError(400, 'invalid_report_date', '仅接受当天日期 YYYY-MM-DD。');
@@ -109,7 +110,7 @@ function checkedDate(input, now) {
   try { activityDay(input.date); }
   catch { throw new ApiError(400, 'invalid_report_date', '日报日期必须是有效的 YYYY-MM-DD。'); }
   if (input.date !== shanghaiDay(now)) throw new ApiError(409, 'not_today', '仅可生成北京时间当天的日报。');
-  if (now.getTime() < Date.parse(`${input.date}T16:30:00+08:00`)) {
+  if (enabled && now.getTime() < Date.parse(`${input.date}T16:30:00+08:00`)) {
     throw new ApiError(409, 'not_due', '今日日报在北京时间 16:30 后开放查收。');
   }
   return input.date;
@@ -205,7 +206,10 @@ export function createDailyReportHandler({
       authenticate(request, env);
       if (request.method !== 'POST') throw new ApiError(405, 'method_not_allowed', '日报生成仅接受经过鉴权的 POST 请求。');
       const now = clock();
-      const date = checkedDate(await readJsonRequest(request), now);
+      const enabled = dailyTasksEnabled(env);
+      const date = checkedDate(await readJsonRequest(request), now, enabled);
+      // Legacy clients accept a non-creating 202 without immediate retries.
+      if (!enabled) return jsonResponse({ materialId: 'daily-report-' + date, created: false, pending: true, disabled: true }, 202, headers);
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(25000)]);
       const result = await ensureDailyReport({ date, now, env, signal, storeFactory, activityStoreFactory });
       return existingResponse(result.material, headers, result.created);

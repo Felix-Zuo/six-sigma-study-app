@@ -13,7 +13,7 @@ await test('evening automation prepares the next Shanghai morning; delayed runs 
   assert.equal(scheduledReadingDate(late, false), '2026-12-31');
   assert.equal(scheduledReadingDate(new Date('2027-01-01T03:30:00+08:00'), true), '2027-01-01');
   const workflow = await fs.readFile(new URL('../.github/workflows/fly-reading.yml', import.meta.url), 'utf8');
-  assert.match(workflow, /cron: '17 9 \* \* \*'/);
+  assert.doesNotMatch(workflow, /cron\s*:/);
 });
 // Algorithmic unit-test tokens, never a learner article or generated model output.
 const fixtureExpressions = ['at the time', 'it turned out that', 'after a while', 'looking back'];
@@ -147,7 +147,7 @@ await test('dry run uses only public synthetic input and never invokes a persona
   } finally { globalThis.fetch = originalFetch; }
   const workflow = await fs.readFile(new URL('../.github/workflows/fly-reading.yml', import.meta.url), 'utf8');
   assert.doesNotMatch(workflow, /^  (?:push|pull_request(?:_target)?):/m);
-  assert.match(workflow, /^  schedule:\s*\n/m);
+  assert.doesNotMatch(workflow, /^  schedule:/m);
   assert.match(workflow, /^  workflow_dispatch:\s*\n/m);
   assert.match(workflow, /FLY_READING_DRY_RUN:.*github\.event_name == 'workflow_dispatch' && inputs\.dry_run == true/);
 });

@@ -44,7 +44,7 @@ export function WebPushSettings() {
     <h2 id="web-push-heading"><Bell size={18} aria-hidden="true"/> 云端内容通知</h2>
     <p>新内容到达时，由浏览器的系统通知提醒你。Android 只需用系统浏览器授权一次，点通知后可直接打开 FLY view。</p>
     <p>通知只提示有新内容，不展示正文。送达时间仍受网络、浏览器和系统通知权限影响。</p>
-    <p>在浏览器授权后，请点“回应用完成切换”，避免与本机的材料到达提醒重复。晨读、日报和版本提醒仍保留各自开关。</p>
+    <p>在浏览器授权后，请点“回应用完成切换”，避免与本机的材料到达提醒重复。版本提醒可单独设置。</p>
     <button type="button" className="fv-primary" disabled={busy} onClick={() => void open()}>{busy ? '正在准备…' : '开启或管理云端通知'}<ExternalLink size={17}/></button>
     <button type="button" className="fv-text-button" disabled={busy} onClick={() => void refresh()}>检查登记状态</button>
     {message && <p role="status" className="fv-status">{message}</p>}

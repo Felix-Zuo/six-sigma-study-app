@@ -15,7 +15,7 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
-/** Shanghai-time wakeups enqueue network checks; only confirmed delivery may notify. */
+/** Keep notification preferences and cancel wakeups left by previous app versions. */
 final class DailyReminderScheduler {
     static final String CHANNEL = "fly_view_daily_reminders_v1";
     static final String ACTION = "com.findjob.sixsigmastudy.DAILY_REMINDER";
@@ -29,8 +29,8 @@ final class DailyReminderScheduler {
 
     static void ensureChannel(Context context) {
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = new NotificationChannel(CHANNEL, "每日阅读与日报提醒", NotificationManager.IMPORTANCE_DEFAULT);
-            channel.setDescription("晨读、日报、新材料和应用版本送达通知。");
+            NotificationChannel channel = new NotificationChannel(CHANNEL, "学习材料与应用更新", NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("新材料和应用版本送达通知。");
             channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PRIVATE);
             context.getSystemService(NotificationManager.class).createNotificationChannel(channel);
         }
@@ -70,47 +70,13 @@ final class DailyReminderScheduler {
         NotificationManagerCompat.from(context).cancel(id(kind));
     }
 
-    private static void schedule(Context context, String kind, long now) {
-        long when = DailyReminderTime.nextAt(now, kind);
-        AlarmManager manager = context.getSystemService(AlarmManager.class);
-        PendingIntent pending = alarmIntent(context, kind, when, PendingIntent.FLAG_UPDATE_CURRENT);
-        boolean exact = exactAllowed(context);
-        try {
-            if (exact) manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending);
-            else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending);
-        } catch (SecurityException revokedDuringSchedule) {
-            // Permission may change between checking it and scheduling the alarm.
-            exact = false;
-            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending);
-        }
-        preferences(context).edit().putLong(kind + "Next", when).putBoolean(kind + "Exact", exact).apply();
-    }
-
     static synchronized void reconcile(Context context, boolean force) {
         ensureChannel(context);
-        SharedPreferences prefs = preferences(context);
-        boolean connected = NativeConnectionStore.hasConnection(context);
-        boolean exact = exactAllowed(context);
-        for (String kind : KINDS) {
-            if (!connected) {
-                cancel(context, kind);
-            } else if (force || prefs.getLong(kind + "Next", 0) == 0
-                || prefs.getBoolean(kind + "Exact", false) != exact
-                || alarmIntent(context, kind, 0, PendingIntent.FLAG_NO_CREATE) == null) {
-                schedule(context, kind, System.currentTimeMillis());
-            }
-        }
-    }
-
-    static synchronized void configure(Context context, boolean article, boolean report) {
-        // Keep the opt-in even if Android permission is currently denied, so the UI can explain it.
-        preferences(context).edit().putBoolean("article", article).putBoolean("report", report).commit();
-        reconcile(context, false);
+        for (String kind : KINDS) cancel(context, kind);
     }
 
     static synchronized void receive(Context context, String kind, long scheduledAt) {
-        if (!DailyReminderTime.validKind(kind) || !NativeConnectionStore.hasConnection(context)) return;
-        BackgroundSyncScheduler.request(context);
-        schedule(context, kind, System.currentTimeMillis());
+        // An alarm already in flight when the app updated must not restart the schedule.
+        if (DailyReminderTime.validKind(kind)) cancel(context, kind);
     }
 }

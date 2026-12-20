@@ -67,22 +67,13 @@ final class BackgroundSyncEngine {
             }
         } finally { active = null; http.disconnect(); }
     }
-    private JSONObject exact(String id) throws Exception {
-        Reply response = request("/api/materials?id=" + URLEncoder.encode(id, "UTF-8"), null, false);
-        JSONArray materials = response.data.getJSONArray("materials");
-        if (response.status != 200 || response.data.getBoolean("hasMore") || materials.length() > 1) throw new IllegalStateException("Invalid exact material response");
-        if (materials.length() == 0) return null;
-        JSONObject material = materials.getJSONObject(0); BackgroundSyncRules.material(material);
-        if (!id.equals(material.getString("id"))) throw new IllegalStateException("Material ID mismatch");
-        commit(() -> BackgroundSyncStore.acceptRemote(context, material, true)); return material;
-    }
     boolean run() throws Exception {
         started = SystemClock.elapsedRealtime(); connection = NativeConnectionStore.read(context);
         if (connection == null) return false;
         BackgroundSyncRules.connection(connection);
         refreshPushPolicy();
         if (!BackgroundSyncStore.read(context).optBoolean("initialized")) return false;
-        boolean retry = false, activityUploaded = true;
+        boolean retry = false;
         JSONArray snapshots = BackgroundSyncStore.values(BackgroundSyncStore.map(BackgroundSyncStore.read(context), "outActivities"));
         for (int i = 0; i < snapshots.length(); i++) {
             JSONObject snapshot = snapshots.getJSONObject(i);
@@ -91,7 +82,7 @@ final class BackgroundSyncEngine {
                 if (response.status != 200 || !snapshot.getString("deviceId").equals(response.data.optString("deviceId"))
                     || !snapshot.getString("day").equals(response.data.optString("day")) || snapshot.getLong("revision") != response.data.optLong("acceptedRevision", -1)) throw new IllegalStateException("Activity receipt mismatch");
                 commit(() -> BackgroundSyncStore.activityReceipt(context, snapshot));
-            } catch (Exception failure) { current(); if (failure instanceof AuthFailure) throw failure; retry = true; activityUploaded = false; }
+            } catch (Exception failure) { current(); if (failure instanceof AuthFailure) throw failure; retry = true; }
         }
         JSONArray materials = BackgroundSyncStore.values(BackgroundSyncStore.map(BackgroundSyncStore.read(context), "outMaterials"));
         for (int i = 0; i < materials.length(); i++) {
@@ -104,23 +95,6 @@ final class BackgroundSyncEngine {
                 if (!sent.getString("id").equals(remote.getString("id")) || (response.status == 200 && !BackgroundSyncRules.materialReceiptMatches(sent, remote))) throw new IllegalStateException("Material receipt mismatch");
                 if (response.status != 200 && response.status != 409) throw new IllegalStateException("Material not confirmed");
                 commit(() -> BackgroundSyncStore.materialReceipt(context, entry, remote, response.status == 409));
-            } catch (Exception failure) { current(); if (failure instanceof AuthFailure) throw failure; retry = true; }
-        }
-        String day = DailyReminderTime.dateAt(System.currentTimeMillis());
-        if (BackgroundSyncRules.due(System.currentTimeMillis(), "article") && !BackgroundSyncStore.map(BackgroundSyncStore.read(context), "seen").has("daily-reading-" + day)) {
-            try { exact("daily-reading-" + day); } catch (Exception failure) { current(); if (failure instanceof AuthFailure) throw failure; retry = true; }
-        }
-        if (BackgroundSyncRules.due(System.currentTimeMillis(), "report") && !BackgroundSyncStore.map(BackgroundSyncStore.read(context), "seen").has("daily-report-" + day)) {
-            try {
-                JSONObject report = exact("daily-report-" + day);
-                // A tombstone is an existing report. Never regenerate it.
-                if (report == null && activityUploaded && BackgroundSyncStore.map(BackgroundSyncStore.read(context), "outActivities").length() == 0) {
-                    JSONObject body = new JSONObject(); body.put("date", day);
-                    Reply response = request("/api/daily-report", body, false);
-                    if (response.status == 200) { if (exact("daily-report-" + day) == null) retry = true; }
-                    else if (response.status == 202) { /* Periodic job retries pending evidence without a tight polling loop. */ }
-                    else if (!"material_deleted".equals(response.data.optJSONObject("error") == null ? "" : response.data.getJSONObject("error").optString("code"))) retry = true;
-                }
             } catch (Exception failure) { current(); if (failure instanceof AuthFailure) throw failure; retry = true; }
         }
         try {

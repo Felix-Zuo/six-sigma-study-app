@@ -2,10 +2,6 @@ name: Prepare daily English reading
 run-name: ${{ inputs.dry_run && '开发试稿（不投递）' || '准备每日晨读' }}
 
 on:
-  schedule:
-    # Prepare tomorrow after the day's report. Early runs repair missing same-day lessons.
-    - cron: '17 9 * * *'
-    - cron: '17 20,22 * * *'
   workflow_dispatch:
     inputs:
       date:
@@ -28,10 +24,6 @@ concurrency:
 
 jobs:
   prepare:
-    strategy:
-      fail-fast: false
-      matrix:
-        purpose: ${{ fromJSON(github.event.schedule == '17 9 * * *' && '["lesson","reserve"]' || '["lesson"]') }}
     if: >-
       github.repository == 'Felix-Zuo/six-sigma-study-app' &&
       github.event.repository.private == false &&
@@ -41,8 +33,6 @@ jobs:
     timeout-minutes: 25
     env:
       FLY_READING_DATE: ${{ inputs.date || '' }}
-      FLY_READING_EVENING: ${{ github.event.schedule == '17 9 * * *' }}
-      FLY_READING_RESERVE: ${{ matrix.purpose == 'reserve' }}
       FLY_READING_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
     steps:
       - name: Check out only the runner source

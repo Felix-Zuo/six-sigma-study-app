@@ -4,7 +4,7 @@
   "outputDirectory": "apps/reader/dist",
   "framework": "vite",
   "regions": ["sin1"],
-  "crons": [{ "path": "/api/schedule-learning", "schedule": "0 21 * * *" }],
+  "crons": [],
   "functions": {
     "api/deliver-learning.mjs": { "maxDuration": 300, "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "fly-learning-delivery" }] },
     "api/*.mjs": { "maxDuration": 300 }

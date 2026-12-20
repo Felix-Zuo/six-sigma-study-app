@@ -1,3 +1,7 @@
+// Opt in explicitly. Old apps can still request reports during ordinary sync,
+// and the production queue can contain messages sent before cancellation.
+export const dailyTasksEnabled = env => env.FLY_VIEW_DAILY_TASKS === 'enabled';
+
 // Shanghai is UTC+08:00 year-round. Release by the dated slot even if the
 // desktop that authored tomorrow's lesson is asleep when the alarm rings.
 export function deliveryTime(id) {

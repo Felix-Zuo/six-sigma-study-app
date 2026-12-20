@@ -1,3 +1,4 @@
+import { dailyTasksEnabled } from './daily-delivery.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { send } from '@vercel/queue';
 import { activityDay, shanghaiDay } from './learning-activity-schema.mjs';
@@ -28,6 +29,7 @@ export async function queueDay(date, now, enqueue = send) {
 export function createScheduleHandler({env=process.env, clock=()=>new Date(), enqueue=send, prepare=ensureCloudReading, storeFactory=createPersonalObjectStore}={}) {
   return async request => {
     if (!env.CRON_SECRET || !timingSafeEqual(digest(request.headers.get('authorization')||''),digest('Bearer '+env.CRON_SECRET))) return response({error:'unauthorized'},401);
+    if (!dailyTasksEnabled(env)) return response({status:'disabled'});
     const now=clock(), date=shanghaiDay(now), url=new URL(request.url);
     try {
       if(request.method==='GET' && url.searchParams.has('probe')) {
@@ -58,6 +60,8 @@ export function createScheduleHandler({env=process.env, clock=()=>new Date(), en
 }
 
 export async function deliverQueued(item,{request,env=process.env,clock=()=>new Date(),storeFactory=createPersonalObjectStore,notify=notifyMaterialCommitted,prepare=ensureCloudReading,report=createDailyReportHandler({env})}={}) {
+  // Acknowledge previously queued deliveries without generating or notifying.
+  if (!dailyTasksEnabled(env)) return;
   const now=clock();
   if(item?.kind==='probe' && probeId(item.id)) {
     await storeFactory({env}).createJson(probePath(item.id),{at:now.toISOString()});

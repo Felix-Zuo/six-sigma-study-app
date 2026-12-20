@@ -7,7 +7,7 @@ import { refreshDailyReport } from './daily-learning.mjs';
 import { deliverQueued } from '../server/cloud-daily-jobs.mjs';
 
 const token = 'qa-only-daily-report-token-0000';
-const env = { FLY_VIEW_SYNC_TOKEN: token };
+const env = { FLY_VIEW_DAILY_TASKS: 'enabled', FLY_VIEW_SYNC_TOKEN: token };
 const day = '2026-12-02';
 const id = `daily-report-${day}`;
 const clock = () => new Date('2026-12-02T08:40:00.000Z');
@@ -278,6 +278,22 @@ function activityHandler(app, options = {}) {
   return createLearningActivityHandler({env,clock,storeFactory:()=>app.activityStore,
     materialStoreFactory:()=>app.materialStore,notify:async()=>({sent:0,failed:0}),...options});
 }
+
+await test('cancellation keeps activity sync and stops report creation from legacy clients',async()=>{
+  const app=setup();
+  const off={FLY_VIEW_SYNC_TOKEN:token};
+  const disabled=createDailyReportHandler({env:off,clock,storeFactory:()=>assert.fail('report storage opened')});
+  assert.equal((await disabled(request({auth:''}))).status,401);
+  const response=await disabled(request());
+  assert.equal(response.status,202);
+  assert.deepEqual(await response.json(),{materialId:id,created:false,pending:true,disabled:true});
+  let refreshes=0;
+  const post=activityHandler(app,{env:off,refreshReport:async()=>{refreshes++;}});
+  assert.equal((await post(activityRequest(snapshot()))).status,200);
+  assert.ok(app.activityStore.records.size>0);
+  assert.equal(refreshes,0);
+  assert.equal(app.materialStore.records.size,0);
+});
 
 await test('authenticated late activity automatically fills the existing stage report without a manual receive action', async () => {
   const app=setup();

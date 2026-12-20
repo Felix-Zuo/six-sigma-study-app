@@ -57,7 +57,7 @@ export function syncLearningActivity():Promise<{uploaded:number;status:LearningA
         await acknowledgeLearningActivity(snapshot.day,snapshot.revision);uploaded++;
       }finally{clearTimeout(timer);}
     }
-    publish({phase:'synced',message:'学习统计已同步。日报将注明设备采集范围和截止时间。',lastSyncedAt:new Date().toISOString()});return {uploaded,status:'synced' as const};
+    publish({phase:'synced',message:'学习统计已同步。',lastSyncedAt:new Date().toISOString()});return {uploaded,status:'synced' as const};
   })().catch(error=>{publish({...status,phase:'error',message:error instanceof Error&&error.name!=='AbortError'?error.message:'学习统计同步超时，本机记录已保留。'});throw error;}).finally(()=>{inFlight=undefined;});
   return inFlight;
 }

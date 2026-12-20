@@ -60,7 +60,7 @@ async function updateDay(now:Date,change:(record:DayRecord,identity:Identity)=>v
   return result;
 }
 export function reportLearningActivityError():void {
-  window.dispatchEvent(new CustomEvent('fly-view-storage-error',{detail:{message:'学习统计暂未保存或同步，日报会标记数据不完整。原有阅读与复习可继续。'}}));
+  window.dispatchEvent(new CustomEvent('fly-view-storage-error',{detail:{message:'学习统计暂未保存或同步。原有阅读与复习可继续。'}}));
 }
 export async function recordReadingContact(wordKeys:string[],seconds:number,now=new Date()):Promise<void>{
   if(!Number.isFinite(seconds)||seconds<=0||seconds>15)throw new Error('阅读接触时间无效。');

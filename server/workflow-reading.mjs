@@ -1,3 +1,4 @@
+import { dailyTasksEnabled } from './daily-delivery.mjs';
 import {createPublicKey, verify} from 'node:crypto';
 import {createPersonalObjectStore} from './personal-object-store.mjs';
 import {createPersonalRepository} from './personal-repository.mjs';
@@ -58,6 +59,7 @@ export function createWorkflowReadingHandler({env=process.env,clock=()=>new Date
     const date=request.method==='GET'?new URL(request.url).searchParams.get('date'):body?.date;
     const today=shanghaiDay(now);
     if(![today,dayOffset(today,1)].includes(date)) return reply({error:'invalid_date'},400);
+    if(!dailyTasksEnabled(env)) return reply({status:'disabled',created:false});
     try{
       const options={env,signal:AbortSignal.any([request.signal,AbortSignal.timeout(25000)])};
       const store=storeFactory(options), library=createPersonalRepository(store);

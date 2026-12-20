@@ -21,31 +21,27 @@ type Props = {
   today: string;
   article?: PersonalMaterial;
   pastIssues: PersonalMaterial[];
-  status: string;
-  canRetry: boolean;
-  unpaired: boolean;
   openingId: string;
-  onConnect: () => void;
   onOpen: (date: string) => void;
 };
 
-export function ReadingIssue({ today, article, pastIssues, status, canRetry, unpaired, openingId, onConnect, onOpen }: Props) {
+export function ReadingIssue({ today, article, pastIssues, openingId, onOpen }: Props) {
   const [selected, setSelected] = useState(today);
-  const dates = [today, ...pastIssues.map(item => item.id.slice('daily-reading-'.length))];
+  const issues = article ? [article, ...pastIssues] : pastIssues;
+  const dates = issues.map(item => item.id.slice('daily-reading-'.length));
   const index = Math.max(0, dates.indexOf(selected));
   const date = dates[index];
-  const issue = index ? pastIssues[index - 1] : article;
+  const issue = issues[index];
   const timestamp = Date.parse(date + 'T00:00:00Z');
   const cover = issueCovers[Math.floor(timestamp / 86_400_000) % issueCovers.length] || 'flight';
-  const label = index === 0 ? '今日原文' : '往期晨读';
-  const buttonLabel = issue ? '开始阅读' : unpaired ? '连接个人空间' : canRetry ? '重试打开' : '';
+  const label = date === today ? '今日原文' : '往期晨读';
   const start = useRef<{ x: number; y: number } | null>(null);
   const gestureMoved = useRef(false);
   const step = (change: number) => setSelected(dates[Math.max(0, Math.min(index + change, dates.length - 1))]);
-  const busy = openingId === (issue?.id || 'daily-reading-' + date);
+  const busy = openingId === issue.id;
 
   return <article className="issue" data-daily-kind="article">
-    <div className={`issue-cover issue-${cover}${issue ? '' : ' issue-pending'}`}
+    <div className={`issue-cover issue-${cover}`}
       onTouchStart={event => {
         gestureMoved.current = false;
         start.current = event.touches.length === 1 ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
@@ -68,16 +64,16 @@ export function ReadingIssue({ today, article, pastIssues, status, canRetry, unp
         <img key={cover} className="issue-art" src={`/covers/${cover}.webp`} width="627" height="627" alt="" draggable={false}/>
       </div>
       <div className="issue-type" key={date} aria-live="polite">
-        <h2>{issue?.title || '每日晨读'}</h2>
-        <div className="issue-colophon"><p className="issue-meta" role="status">{issue ? issueInformation(issue) : status}</p>
-        {buttonLabel && <button className="fv-daily-learning-primary issue-read" type="button" disabled={busy}
+        <h2>{issue.title}</h2>
+        <div className="issue-colophon"><p className="issue-meta" role="status">{issueInformation(issue)}</p>
+        <button className="fv-daily-learning-primary issue-read" type="button" disabled={busy}
           onPointerDown={() => { gestureMoved.current = false; }}
           onClick={event => {
             if (event.detail > 0 && gestureMoved.current) { gestureMoved.current = false; return; }
-            if (issue || !unpaired) onOpen(date); else onConnect();
+            onOpen(date);
           }}>
-          {busy ? '正在打开' : buttonLabel}<ArrowRight size={17} aria-hidden="true"/>
-        </button>}</div>
+          {busy ? '正在打开' : '开始阅读'}<ArrowRight size={17} aria-hidden="true"/>
+        </button></div>
       </div>
     </div>
     {dates.length > 1 && <nav className="issue-archive" aria-label="晨读往期">

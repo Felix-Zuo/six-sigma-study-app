@@ -32,8 +32,8 @@ public final class NativeDailyRemindersPlugin extends Plugin {
         JSObject value = new JSObject();
         value.put("supported", true);
         value.put("timezone", DailyReminderTime.ZONE);
-        value.put("article", prefs.getBoolean("article", true));
-        value.put("report", prefs.getBoolean("report", true));
+        value.put("article", false);
+        value.put("report", false);
         value.put("materials", prefs.getBoolean("materials", true));
         value.put("updates", prefs.getBoolean("updates", true));
         value.put("backgroundDelivery", true);
@@ -62,7 +62,7 @@ public final class NativeDailyRemindersPlugin extends Plugin {
         if (materials != null) editor.putBoolean("materials", (Boolean) materials);
         if (updates != null) editor.putBoolean("updates", (Boolean) updates);
         editor.commit();
-        DailyReminderScheduler.configure(getContext(), (Boolean) article, (Boolean) report);
+        DailyReminderScheduler.reconcile(getContext(), false);
         BackgroundSyncScheduler.request(getContext());
         call.resolve(status());
     }

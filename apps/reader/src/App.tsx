@@ -20,7 +20,6 @@ import { LearningActivityPanel } from "./components/LearningActivityPanel";
 import { SERVICE_URL, startPersonalLibraryAutoSync } from "./lib/personalSync";
 import { captureLearningVocabulary, reportLearningActivityError, startReadingContactTracker, vocabularyStorageReadable } from "./lib/learningActivity";
 import { startLearningActivitySync } from "./lib/learningActivitySync";
-import { startDailyLearningAutoSync } from "./lib/dailyLearningSync";
 import { bundledAppVersion, getAvailableAppUpdate } from "./lib/appUpdates";
 import { listPersonalMaterials, materialToBookManifest, materialToManual, personalLibraryChangedEvent, type PersonalMaterial } from "./lib/personalLibrary";
 import { findPhraseCardAtRange, findPhraseCardRanges, type PhraseCardRange } from "./lib/phraseCards";
@@ -1803,7 +1802,6 @@ export function App() {
   }, [savedTerms]);
 
   useEffect(() => startLearningActivitySync(), []);
-  useEffect(() => startDailyLearningAutoSync(), []);
 
   useEffect(() => {
     const observe = () => {

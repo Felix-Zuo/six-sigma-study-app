@@ -1,7 +1,6 @@
 package com.findjob.sixsigmastudy;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.util.AtomicFile;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -40,8 +39,7 @@ final class NativePushPolicy {
         if (subscriptionId.equals(read(context).optString("subscriptionId"))) clear(context);
     }
     static JSONObject currentPolicy(Context context) throws Exception {
-        SharedPreferences prefs = DailyReminderScheduler.preferences(context);
-        return policy(prefs.getBoolean("article", true), prefs.getBoolean("report", true), DailyReminderScheduler.notificationsAllowed(context));
+        return policy(false, false, DailyReminderScheduler.notificationsAllowed(context));
     }
     static JSONObject policy(boolean article, boolean report, boolean notificationsAllowed) throws Exception {
         return new JSONObject().put("article", article).put("report", report).put("notificationsAllowed", notificationsAllowed);

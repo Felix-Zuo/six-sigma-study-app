@@ -10,20 +10,11 @@ import org.json.JSONObject;
 
 final class BackgroundDeliveryNotifications {
     static boolean material(Context context, JSONObject material) throws Exception {
-        if (!DailyReminderScheduler.notificationsAllowed(context)) return false;
-        String id = material.getString("id"), dailyKind = null;
-        if (id.matches("daily-reading-20[0-9]{2}-[0-9]{2}-[0-9]{2}")) dailyKind = "article";
-        else if (id.matches("daily-report-20[0-9]{2}-[0-9]{2}-[0-9]{2}")) dailyKind = "report";
-        String link = "flyview://material?id=" + Uri.encode(id);
-        if (dailyKind != null) {
-            if (!DailyReminderScheduler.preferences(context).getBoolean(dailyKind, true)) return false;
-            String date = id.substring(id.length() - 10);
-            // Old daily items stay readable, without a misleading notification for today's slot.
-            if (!DailyReminderTime.dateAt(System.currentTimeMillis()).equals(date)) return true;
-            link = "flyview://daily?kind=" + dailyKind + "&date=" + date;
-        }
-        if (dailyKind == null && !DailyReminderScheduler.preferences(context).getBoolean("materials", true)) return false;
-        return show(context, "material:" + id, link, dailyKind == null ? "学习材料已送达" : "article".equals(dailyKind) ? "今日晨读已送达" : "今日日报已送达",
+        String id = material.getString("id");
+        // Drain queued daily alerts silently, leaving downloaded materials readable.
+        if (id.matches("daily-(reading|report)-20[0-9]{2}-[0-9]{2}-[0-9]{2}")) return true;
+        if (!DailyReminderScheduler.notificationsAllowed(context) || !DailyReminderScheduler.preferences(context).getBoolean("materials", true)) return false;
+        return show(context, "material:" + id, "flyview://material?id=" + Uri.encode(id), "学习材料已送达",
             material.getString("title"), "已保存到这台手机，可离线打开");
     }
     static boolean release(Context context, String version) {

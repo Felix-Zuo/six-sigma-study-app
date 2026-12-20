@@ -23,7 +23,7 @@ export function receiver(endpoint = 'https://fcm.googleapis.com/fcm/send/test-on
 }
 
 if (process.argv[1]?.endsWith('qa-web-push.mjs')) {
-  const store=memoryStore(), storeFactory=()=>store, env={FLY_VIEW_SYNC_TOKEN:'synthetic-test-token-0000000001'};
+  const store=memoryStore(), storeFactory=()=>store, env={FLY_VIEW_DAILY_TASKS:'enabled',FLY_VIEW_SYNC_TOKEN:'synthetic-test-token-0000000001'};
   let clock=Date.parse('2026-12-02T00:00:00Z');
   const handler=createPushHandler({storeFactory,env,now:()=>clock}), origin='https://fly-view-personal.vercel.app';
   const request=(body,authorized=false,requestOrigin=origin)=>new Request(origin+'/api/push',{method:'POST',headers:{'Content-Type':'application/json',Origin:requestOrigin,...(authorized?{Authorization:`Bearer ${env.FLY_VIEW_SYNC_TOKEN}`}:{})},body:JSON.stringify(body)});
